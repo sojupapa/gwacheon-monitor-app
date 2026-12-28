@@ -91,32 +91,48 @@ export function startWeatherFx(canvas, condition) {
   return () => { stopped = true; cancelAnimationFrame(raf); window.removeEventListener?.("resize", onResize); };
 }
 
-// FLIP: 이전 위치 맵(key->DOMRect)을 받아 새 DOM 노드들을 부드럽게 이동
+// FLIP: 이전 위치 맵(key->DOMRect)을 받아 새 DOM 노드들을 확확 재배열 애니메이션
+// transform/opacity 위주라 태블릿에서도 가볍다. 순서가 바뀐 행은 번쩍이며 이동한다.
 export function snapshotPositions(container, selector, keyOf) {
   const map = new Map();
   container?.querySelectorAll(selector).forEach(el => map.set(keyOf(el), el.getBoundingClientRect()));
   return map;
 }
 export function flipAnimate(container, selector, keyOf, before) {
-  if (!container || !before?.size || reducedMotion()) return;
-  container.querySelectorAll(selector).forEach(el => {
-    const prev = before.get(keyOf(el));
+  if (!container || reducedMotion()) return;
+  const els = [...container.querySelectorAll(selector)];
+  els.forEach((el, i) => {
+    if (!el.animate) return;
+    const prev = before?.get(keyOf(el));
+    const delay = Math.min(i * 45, 270); // 위에서부터 차례로
     if (!prev) {
-      el.animate?.([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
-        { duration: 420, easing: "cubic-bezier(.2,.8,.25,1)" });
+      // 새로 들어온 버스: 오른쪽에서 미끄러져 들어오며 등장
+      el.animate(
+        [{ opacity: 0, transform: "translateX(46px) scale(.96)" },
+         { opacity: 1, transform: "translateX(-4px) scale(1.01)", offset: .7 },
+         { opacity: 1, transform: "none" }],
+        { duration: 560, delay, easing: "cubic-bezier(.2,.85,.25,1)", fill: "backwards" });
       return;
     }
     const now = el.getBoundingClientRect();
     const dx = prev.left - now.left, dy = prev.top - now.top;
     if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-      el.animate?.([{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }],
-        { duration: 620, easing: "cubic-bezier(.2,.8,.25,1)" });
+      const movedUp = dy > 0; // 순위가 올라간 버스
+      el.animate(
+        [{ transform: `translate(${dx}px,${dy}px) scale(1)`,
+           backgroundColor: movedUp ? "rgba(61,255,176,.22)" : "rgba(56,225,255,.14)",
+           zIndex: 5 },
+         { transform: `translate(${dx * .25}px,${dy * .25 - 4}px) scale(1.03)`,
+           backgroundColor: movedUp ? "rgba(61,255,176,.13)" : "rgba(56,225,255,.08)",
+           zIndex: 5, offset: .65 },
+         { transform: "none", backgroundColor: "transparent", zIndex: 1 }],
+        { duration: 780, delay, easing: "cubic-bezier(.22,.9,.24,1)", fill: "backwards" });
     }
   });
 }
 
 // Leaflet 마커를 이전 좌표에서 새 좌표로 부드럽게 이동
-export function animateMarker(marker, toLatLng, durationMs = 1400) {
+export function animateMarker(marker, toLatLng, durationMs = 1900) {
   if (!marker || !toLatLng) return;
   const from = marker.getLatLng?.();
   if (!from || reducedMotion()) { marker.setLatLng?.(toLatLng); return; }

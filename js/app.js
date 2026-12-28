@@ -3,6 +3,7 @@ import { load, save, reset, isCommuteTime } from "./store.js";
 import { speak, testVoice, stopSpeaking, speechSupported, ArrivalAnnouncer } from "./voice.js";
 import { startWeatherFx, snapshotPositions, flipAnimate, animateMarker } from "./fx.js";
 import { DEFAULT_DATA_GO_KR_KEY } from "./config.js";
+import { buildBriefing } from "./briefing.js";
 
 let state = load();
 let lastRefreshAt = null;
@@ -12,7 +13,9 @@ let wakeLock = null;
 let map = null, mapMarkers = [];
 let liveMap = null, liveMarkers = new Map();
 let stopFx = null;               // 날씨 애니메이션 정지 함수
-let heroPrevPct = null;          // 대표 버스 트랙 이전 위치(%)
+let heroPrev = { plate: null, pct: null };   // 대표 버스 이전 위치(차량번호 기준)
+let heroPrev2 = { plate: null, pct: null };  // 다음 버스 이전 위치(차량번호 기준)
+let heroPrevPredict = null;      // 도착분 변화 감지(ETA 플래시용)
 const latest = {};               // 음성 설명용 최신 데이터 캐시
 let watchItems = [];             // 음성 워칭 후보 (갱신마다 수집)
 const announcer = new ArrivalAnnouncer();
@@ -147,15 +150,19 @@ async function renderHero() {
         if (nodes.length >= 2) {
           const span = a.staOrder - from;
           const pct = Math.max(0, Math.min(100, (a.staOrder - a.locationNo1 - from) / span * 100));
+          const pct2 = a.locationNo2 != null
+            ? Math.max(0, Math.min(100, (a.staOrder - a.locationNo2 - from) / span * 100)) : null;
           trackHtml = `<div class="bus-track" aria-label="버스 위치 트랙">
             <div class="track-line"></div>
+            <div class="track-trail" data-pct="${pct}" style="transform:scaleX(${(heroPrev.plate === a.plateNo1 && heroPrev.pct != null ? heroPrev.pct : pct) / 100})"></div>
             ${nodes.map(n => `<div class="track-node ${n.stationSeq === a.staOrder ? "target" : ""}"
               style="left:${(n.stationSeq - from) / span * 100}%" title="${esc(n.stationName)}"></div>`).join("")}
-            <div class="track-bus" data-pct="${pct}" style="left:${heroPrevPct ?? pct}%">🚌</div>
+            ${pct2 != null && a.locationNo2 <= 7 ? `<div class="track-bus next-bus" data-pct="${pct2}" style="left:${heroPrev2.plate === a.plateNo2 && heroPrev2.pct != null ? heroPrev2.pct : pct2}%" title="다음 버스">🚌</div>` : ""}
+            <div class="track-bus ${a.predictTime1 != null && a.predictTime1 <= 3 ? "soon" : ""}" data-pct="${pct}" style="left:${heroPrev.plate === a.plateNo1 && heroPrev.pct != null ? heroPrev.pct : pct}%">🚌</div>
             <div class="track-labels"><span>${esc(nodes[0].stationName)}</span>
               <span class="track-cur">${esc(locName1 || a.locationNo1 + "정거장 전")}</span>
               <span>${esc(hero.stationName)}</span></div></div>`;
-          heroPrevPct = pct;
+          heroPrev = { plate: a.plateNo1, pct }; heroPrev2 = { plate: a.plateNo2, pct: pct2 };
         }
       }
     } catch { /* 위치명 실패해도 도착시간은 표시 */ }
@@ -184,8 +191,19 @@ async function renderHero() {
       ${trackHtml}`;
     // 트랙 버스 아이콘을 이전 위치에서 새 위치로 부드럽게 이동
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      const el = body.querySelector(".track-bus");
-      if (el) el.style.left = el.dataset.pct + "%";
+      body.querySelectorAll(".track-bus").forEach(el => { el.style.left = el.dataset.pct + "%"; });
+      const trail = body.querySelector(".track-trail");
+      if (trail) trail.style.transform = `scaleX(${trail.dataset.pct / 100})`;
+      // 도착분이 바뀌면 ETA 박스를 한 번 번쩍여 변화가 눈에 들어오게
+      if (heroPrevPredict != null && a.predictTime1 !== heroPrevPredict &&
+          !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        body.querySelector(".eta-box")?.animate?.(
+          [{ transform: "scale(1)", boxShadow: "0 0 0 rgba(56,225,255,0)" },
+           { transform: "scale(1.035)", boxShadow: "0 0 34px rgba(56,225,255,.55)" },
+           { transform: "scale(1)", boxShadow: "0 0 0 rgba(56,225,255,0)" }],
+          { duration: 720, easing: "cubic-bezier(.2,.8,.25,1)" });
+      }
+      heroPrevPredict = a.predictTime1;
     }));
   } catch (e) {
     body.innerHTML = `<div class="hero-route"><span class="route-no">${esc(hero.routeName)}</span></div>
@@ -250,8 +268,8 @@ async function renderStops() {
         return;
       }
       const before = snapshotPositions(box, ".arrival", el => el.dataset.key);
-      box.innerHTML = list.slice(0, 8).map(a => `
-        <div class="arrival" data-key="${esc(a.routeId)}:${esc(a.plateNo1 || a.routeName)}">
+      box.innerHTML = list.slice(0, 8).map((a, rank) => `
+        <div class="arrival ${rank === 0 ? "rank-first" : ""}" data-key="${esc(a.routeId)}:${esc(a.plateNo1 || a.routeName)}"><span class="arr-rank">${rank + 1}</span>
           <div class="arr-route">${esc(a.routeName)}<small>${esc(a.routeDestName)} 방향</small></div>
           <div class="arr-main">
             <div class="arr-eta">${a.predictTime1 != null && a.predictTime1 <= 3 ? `<span class="soon">${etaText(a.predictTime1)}</span>` : etaText(a.predictTime1)}${seatBadge(a.remainSeatCnt1)}</div>
@@ -334,7 +352,8 @@ async function renderWeather(forceFallback = false) {
     const [icon, desc] = w.code !== undefined && w.code !== null ? WMO(w.code)
       : (w.pty ? [PTY[w.pty]?.split(" ")[0] || "🌦", PTY[w.pty]?.split(" ")[1] || ""] : SKY[w.hours?.[0]?.sky] || ["🌡", ""]);
     latest.weather = { temp: w.temp, desc, feels: w.feels, tmn: w.tmn, tmx: w.tmx,
-      humidity: w.humidity, wind: w.wind, pm10: air?.pm10 ?? null, pm25: air?.pm25 ?? null };
+      humidity: w.humidity, wind: w.wind, pm10: air?.pm10 ?? null, pm25: air?.pm25 ?? null,
+      hours: w.hours || [] };
     const upcoming = (w.hours || []).slice(0, 12);
     // 중복 제거: 현재값은 상단, 상세 셀은 서로 다른 지표만, 시간별/일별은 예보만
     const cells = [
@@ -445,13 +464,47 @@ async function renderUs() {
 
 
 // ---------- 열차: 정부과천청사역 4호선 ----------
-// 역 순서(북→남): 사당-남태령-선바위-경마공원-대공원-과천-정부과천청사-인덕원-평촌-범계-금정
-const LINE4_NORTH = ["금정", "범계", "평촌", "인덕원", "정부과천청사", "과천", "대공원", "경마공원", "선바위", "남태령", "사당"];
-function trainTrackHtml(dirLabel, destLabel, stations, trainStationIdx) {
-  // stations: 진행 방향 순서. trainStationIdx: 열차 현재 위치 인덱스(없으면 -1)
+// 정부과천청사 앞뒤 2역 창: 평촌-인덕원-[정부과천청사]-과천-대공원
+// 서울방향(불암산 방면) 진행 순서 그대로, 반대 방향은 역순.
+const LINE4_WINDOW = ["평촌", "인덕원", "정부과천청사", "과천", "대공원"];
+const trainPrev = { up: [], down: [] }; // 방향별 [{id, pct}] 열차 아이콘 이전 위치(열차번호 기준)
+const STATION_ALIAS = { "서울대공원": "대공원", "정부과천청사역": "정부과천청사", "서울": "서울역" };
+const cleanStation = name => {
+  const c = String(name || "").replace(/\([^)]*\)/g, "").replace(/역$/, "").trim();
+  return STATION_ALIAS[c] || c;
+};
+// 전체 노선 순서에서 현재 역의 상대 위치(창 밖이면 가장자리로 클램프 + 밖 표시)
+const LINE4_FULL = ["오이도", "정왕", "신길온천", "안산", "초지", "고잔", "중앙", "한대앞", "상록수",
+  "반월", "대야미", "수리산", "산본", "금정", "범계", "평촌", "인덕원", "정부과천청사", "과천",
+  "대공원", "경마공원", "선바위", "남태령", "사당", "총신대입구", "동작", "이촌", "신용산", "삼각지",
+  "숙대입구", "서울역", "회현", "명동", "충무로", "동대문역사문화공원", "동대문", "혜화", "한성대입구",
+  "성신여대입구", "길음", "미아사거리", "미아", "수유", "쌍문", "창동", "노원", "상계", "불암산"];
+function trainPctInWindow(stations, curName) {
+  if (!curName) return null;
+  const name = cleanStation(curName);
+  const idx = stations.indexOf(name);
+  if (idx >= 0) return { pct: idx / (stations.length - 1) * 100, outside: false };
+  // 창 밖: 전체 순서로 어느 쪽인지 판단해 가장자리에 붙인다 (위치를 지어내지 않고 '창 밖' 표시)
+  const fullIdx = LINE4_FULL.indexOf(name);
+  const winFull = stations.map(x => LINE4_FULL.indexOf(x));
+  if (fullIdx < 0 || winFull.some(i => i < 0)) return null;
+  const before = fullIdx < Math.min(...winFull);
+  // stations가 진행 순서이므로, 진행 방향 기준 앞/뒤를 pct로 환산
+  const ascending = winFull[winFull.length - 1] > winFull[0];
+  const atStart = ascending ? before : !before;
+  return { pct: atStart ? 0 : 100, outside: true };
+}
+function trainTrackHtml(dirKey, dirLabel, destLabel, stations, trains) {
+  // trains: [{pct, outside, label}] 실제 위치가 확인된 열차만. 비어 있으면 아이콘 없음.
   const n = stations.length;
-  const pct = trainStationIdx >= 0 ? trainStationIdx / (n - 1) * 100 : null;
-  return `<div class="train-dir">
+  const icons = (trains || []).map((t, i) => {
+    const prev = trainPrev[dirKey].find(p => p.id && p.id === t.id);
+    const from = prev ? prev.pct : t.pct; // 새 열차는 애니메이션 없이 제자리 배치
+    return `<div class="track-bus train-icon ${i > 0 ? "next-train" : ""} ${t.outside ? "outside" : ""}"
+      data-pct="${t.pct}" style="left:${from}%" title="${esc(t.label || "")}">🚇${t.outside ? '<span class="outside-tag">창 밖</span>' : ""}</div>`;
+  }).join("");
+  trainPrev[dirKey] = (trains || []).map(t => ({ id: t.id, pct: t.pct }));
+  return `<div class="train-dir ${dirKey === "up" ? "seoul-bound" : ""}">
     <div class="train-dir-head"><b>${esc(dirLabel)}</b><span>${esc(destLabel)}</span></div>
     <div class="bus-track train-track">
       <div class="track-line"></div>
@@ -459,19 +512,25 @@ function trainTrackHtml(dirLabel, destLabel, stations, trainStationIdx) {
         style="left:${i / (n - 1) * 100}%" title="${esc(name)}역"></div>
         <div class="track-stname ${name === "정부과천청사" ? "target" : ""}"
         style="left:${i / (n - 1) * 100}%">${esc(name)}</div>`).join("")}
-      ${pct != null ? `<div class="track-bus train-icon" data-pct="${pct}" style="left:${pct}%">🚇</div>` : ""}
+      ${icons}
     </div></div>`;
+}
+function ghostTrainHtml() {
+  // 실시간 키가 없을 때의 장식 애니메이션. 실제 열차 위치가 아님을 명시한다.
+  return `<div class="ghost-train" aria-hidden="true">🚇</div>`;
 }
 async function renderTrain() {
   const body = $("#trainBody");
-  const northbound = LINE4_NORTH;                    // 불암산 방면(서울)
-  const southbound = [...LINE4_NORTH].reverse();     // 오이도 방면
+  const northbound = LINE4_WINDOW;                    // 불암산 방면(서울)
+  const southbound = [...LINE4_WINDOW].reverse();     // 오이도 방면
   if (!state.seoulKey) {
     latest.train = null;
+    latest.trainState = "no-key";
     body.innerHTML = `
-      ${trainTrackHtml("불암산 방면 · 서울 방향", "과천 → 대공원 → 선바위 → 남태령 → 사당", northbound, -1)}
-      ${trainTrackHtml("오이도 방면", "인덕원 → 평촌 → 범계 → 금정", southbound, -1)}
-      <p class="error">실시간 도착시간은 서울 열린데이터광장 인증키가 필요합니다. 설정에서 입력하세요. 가짜 시간은 표시하지 않습니다.</p>`;
+      <div class="train-stage">${ghostTrainHtml()}
+      ${trainTrackHtml("up", "불암산 방면 · 서울 방향", "인덕원 → 정부과천청사 → 과천 → 대공원", northbound, [])}
+      ${trainTrackHtml("down", "오이도 방면", "과천 → 정부과천청사 → 인덕원 → 평촌", southbound, [])}</div>
+      <p class="error">실시간 도착시간은 서울 열린데이터광장 인증키가 필요합니다. 설정에서 입력하세요. 가짜 시간은 표시하지 않습니다. 흐린 열차는 장식 애니메이션으로 실제 위치가 아닙니다.</p>`;
     return;
   }
   try {
@@ -480,39 +539,37 @@ async function renderTrain() {
     const up = items.filter(a => a.updnLine.includes("상행"));
     const down = items.filter(a => a.updnLine.includes("하행"));
     latest.train = { up: up[0] || null, down: down[0] || null };
+    latest.trainState = "ok";
     if (up[0]) watchItems.push({ id: `train:up:${up[0].btrainNo || up[0].destName}`, label: "4호선 불암산 방면 열차",
       predictMin: up[0].barvlDt != null ? up[0].barvlDt / 60 : null, routeName: "4호선" });
     if (down[0]) watchItems.push({ id: `train:down:${down[0].btrainNo || down[0].destName}`, label: "4호선 오이도 방면 열차",
       predictMin: down[0].barvlDt != null ? down[0].barvlDt / 60 : null, routeName: "4호선" });
-    const STATION_ALIAS = { "서울대공원": "대공원", "정부과천청사역": "정부과천청사" };
-    const idxIn = (stations, name) => {
-      if (!name) return -1;
-      const clean = String(name).replace(/역$/, "").trim();
-      const target = STATION_ALIAS[clean] || clean;
-      return stations.indexOf(target); // 부분일치 금지: "정부과천청사"가 "과천"에 걸리는 오류 방지
-    };
-    const block = (label, dest, stations, list) => {
-      const first = list[0];
-      const curIdx = first ? idxIn(stations, first.arvlMsg3) : -1;
-      return trainTrackHtml(label, dest, stations, curIdx) +
-        (list.length ? list.slice(0, 2).map(a => `
-          <div class="arrival"><div class="arr-route train-no">4호선<small>${esc(a.destName)}행</small></div>
+    const block = (dirKey, label, dest, stations, list) => {
+      const trains = list.slice(0, 2).map(a => {
+        const pos = trainPctInWindow(stations, a.arvlMsg3);
+        return pos ? { ...pos, id: a.btrainNo || a.destName, label: `${a.destName}행 · 현재 ${a.arvlMsg3}` } : null;
+      }).filter(Boolean);
+      return trainTrackHtml(dirKey, label, dest, stations, trains) +
+        (list.length ? list.slice(0, 2).map((a, rank) => `
+          <div class="arrival ${rank === 0 ? "rank-first" : ""}"><span class="arr-rank">${rank + 1}</span>
+            <div class="arr-route train-no">4호선<small>${esc(a.destName)}행</small></div>
             <div class="arr-main"><div class="arr-eta">${esc(a.arvlMsg2 || (a.barvlDt != null ? Math.ceil(a.barvlDt / 60) + "분 후" : "정보 없음"))}</div>
             <div class="arr-sub">${a.arvlMsg3 ? `현재 ${esc(a.arvlMsg3)}` : ""} ${esc(a.trainLineNm)}</div></div></div>`).join("")
           : `<p class="empty">도착 예정 정보가 없습니다.</p>`);
     };
     body.innerHTML =
-      block("불암산 방면 · 서울 방향", "과천 → 대공원 → 선바위 → 남태령 → 사당", northbound, up) +
-      block("오이도 방면", "인덕원 → 평촌 → 범계 → 금정", southbound, down) +
-      `<p class="small-note">${esc(source)} · 열차 아이콘은 현재 위치 역 기준</p>`;
+      block("up", "불암산 방면 · 서울 방향", "인덕원 → 정부과천청사 → 과천 → 대공원", northbound, up) +
+      block("down", "오이도 방면", "과천 → 정부과천청사 → 인덕원 → 평촌", southbound, down) +
+      `<p class="small-note">${esc(source)} · 정부과천청사 앞뒤 2역 표시 · 열차 아이콘은 현재 위치 역 기준(창 밖이면 가장자리에 표시)</p>`;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       body.querySelectorAll(".train-icon").forEach(el => { el.style.left = el.dataset.pct + "%"; });
     }));
   } catch (e) {
     latest.train = null;
+    latest.trainState = "error";
     body.innerHTML = `
-      ${trainTrackHtml("불암산 방면 · 서울 방향", "과천 → 대공원 → 선바위 → 남태령 → 사당", northbound, -1)}
-      ${trainTrackHtml("오이도 방면", "인덕원 → 평촌 → 범계 → 금정", southbound, -1)}
+      ${trainTrackHtml("up", "불암산 방면 · 서울 방향", "인덕원 → 정부과천청사 → 과천 → 대공원", northbound, [])}
+      ${trainTrackHtml("down", "오이도 방면", "과천 → 정부과천청사 → 인덕원 → 평촌", southbound, [])}
       <p class="error">열차 정보를 불러오지 못했습니다: ${esc(e.message)}</p>`;
   }
 }
@@ -585,29 +642,8 @@ function updateLiveMap() {
 
 // ---------- 음성 설명 ----------
 function briefingText() {
-  const parts = [];
-  const now = new Date();
-  parts.push(`현재 ${now.getHours()}시 ${now.getMinutes()}분입니다.`);
-  if (latest.hero) {
-    const h = latest.hero;
-    parts.push(h.predict1 == null
-      ? `${h.routeName}번 버스는 ${h.stopName} 도착 정보가 없습니다.`
-      : `${h.routeName}번 버스는 ${h.stopName}에 ${h.predict1 <= 0 ? "곧" : h.predict1 + "분 후"} 도착 예정입니다${h.locationNo1 != null ? `, ${h.locationNo1}정거장 전${h.locName1 ? ` ${h.locName1} 부근` : ""}입니다` : ""}.`);
-    if (h.predict2 != null) parts.push(`다음 버스는 ${h.predict2}분 후입니다.`);
-  }
-  if (latest.train?.up) parts.push(`4호선 불암산 방면 열차는 ${latest.train.up.arvlMsg2 || "도착 정보 확인 중"}입니다.`);
-  if (latest.weather) {
-    const w = latest.weather;
-    if (w.temp != null) parts.push(`과천 날씨는 ${w.desc}, ${Math.round(w.temp)}도${w.feels != null ? `, 체감 ${Math.round(w.feels)}도` : ""}입니다.`);
-    if (w.tmn != null && w.tmx != null) parts.push(`오늘 ${Math.round(w.tmn)}도에서 ${Math.round(w.tmx)}도${w.humidity != null ? `, 습도 ${Math.round(w.humidity)}퍼센트` : ""}입니다.`);
-    if (w.pm10 != null && w.pm25 != null) parts.push(`미세먼지 ${Math.round(w.pm10)}, 초미세먼지 ${Math.round(w.pm25)}입니다.`);
-  }
-  if (latest.kr?.length) parts.push(latest.kr.map(r =>
-    `${r.name} ${Math.round(r.close).toLocaleString("ko-KR")}, ${r.changeRate == null ? "" : (r.changeRate >= 0 ? "상승 " : "하락 ") + Math.abs(r.changeRate).toFixed(2) + "퍼센트"}`).join(". ") + "입니다. 국내는 일별 종가 기준입니다.");
-  if (latest.us?.length) parts.push("직전 거래일 미국시장은 " + latest.us.map(r =>
-    `${r.name} ${r.changeRate == null ? "" : (r.changeRate >= 0 ? "상승 " : "하락 ") + Math.abs(r.changeRate).toFixed(2) + "퍼센트"}`).join(", ") + "였습니다.");
-  if (parts.length <= 1) parts.push("아직 불러온 데이터가 없습니다. 인증키와 새로고침을 확인하세요.");
-  return parts.join(" ");
+  // 범위: 대표 버스 + 4호선 서울방향 + 날씨(등교·출근/하교 강수)만. 주식은 읽지 않는다.
+  return buildBriefing(latest, new Date());
 }
 function speakBriefing() {
   if (!speechSupported()) { toast("이 브라우저는 음성 읽기를 지원하지 않습니다"); return; }
