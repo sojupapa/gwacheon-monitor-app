@@ -1,7 +1,7 @@
 // 앱 셸 캐시 (데이터 API 응답은 캐시하지 않음 — 항상 최신 조회)
-const CACHE = "gwacheon-monitor-shell-v2";
+const CACHE = "gwacheon-monitor-shell-v3";
 const SHELL = ["./", "index.html", "css/app.css", "js/app.js", "js/api.js", "js/store.js",
-  "manifest.webmanifest", "icons/icon.svg", "js/voice.js", "js/fx.js"];
+  "manifest.webmanifest", "icons/icon.svg", "js/voice.js", "js/fx.js", "js/config.js"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

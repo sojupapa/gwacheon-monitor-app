@@ -2,6 +2,7 @@ import * as api from "./api.js";
 import { load, save, reset, isCommuteTime } from "./store.js";
 import { speak, testVoice, stopSpeaking, speechSupported, ArrivalAnnouncer } from "./voice.js";
 import { startWeatherFx, snapshotPositions, flipAnimate, animateMarker } from "./fx.js";
+import { DEFAULT_DATA_GO_KR_KEY } from "./config.js";
 
 let state = load();
 let lastRefreshAt = null;
@@ -15,6 +16,8 @@ let heroPrevPct = null;          // 대표 버스 트랙 이전 위치(%)
 const latest = {};               // 음성 설명용 최신 데이터 캐시
 let watchItems = [];             // 음성 워칭 후보 (갱신마다 수집)
 const announcer = new ArrivalAnnouncer();
+// 설정 입력 키가 우선, 없으면 공개 배포용 기본 키(config.js) 사용
+const effectiveKey = () => (state.apiKey || "").trim() || (DEFAULT_DATA_GO_KR_KEY || "").trim();
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -53,7 +56,7 @@ setInterval(tickClock, 1000);
 // ---------- 버스 ----------
 async function resolveStationId(stop) {
   if (stop.stationId) return stop.stationId;
-  const found = await api.searchStations(state.apiKey, stop.mobileNo || stop.stationName);
+  const found = await api.searchStations(effectiveKey(), stop.mobileNo || stop.stationName);
   const exact = found.find(s => s.mobileNo === stop.mobileNo) ||
                 found.find(s => s.stationName === stop.stationName) || found[0];
   if (!exact) throw new api.ApiError(`정류장을 찾지 못했습니다: ${stop.stationName} (${stop.mobileNo})`, "NOT_FOUND");
@@ -82,7 +85,7 @@ function etaText(min) {
 async function renderHero() {
   const body = $("#heroBody");
   const hero = state.hero;
-  if (!state.apiKey) {
+  if (!effectiveKey()) {
     body.innerHTML = `<div class="hero-route"><span class="route-no">${esc(hero.routeName)}</span>
       <span class="hero-dest">서울 · 여의도 방향</span></div>
       <p class="hero-stop">${esc(hero.stationName)} (${esc(hero.mobileNo)})</p>
@@ -93,7 +96,7 @@ async function renderHero() {
     const stop = { stationName: hero.stationName, mobileNo: hero.mobileNo, stationId: hero.stationId };
     const stationId = await resolveStationId(stop);
     hero.stationId = stationId; hero.stationName = stop.stationName; save(state);
-    const { items, queryTime } = await api.stationArrivals(state.apiKey, stationId);
+    const { items, queryTime } = await api.stationArrivals(effectiveKey(), stationId);
     const a = items.find(x => x.routeName === hero.routeName);
     if (!a) {
       body.innerHTML = `<div class="hero-route"><span class="route-no">${esc(hero.routeName)}</span></div>
@@ -108,7 +111,7 @@ async function renderHero() {
     watchItems.push({ id: `bus:${hero.mobileNo}:${a.routeName}:${a.plateNo1 || "next"}`,
       label: `${a.routeName}번 버스`, predictMin: a.predictTime1, routeName: a.routeName });
     try {
-      const seq = await api.routeStations(state.apiKey, a.routeId);
+      const seq = await api.routeStations(effectiveKey(), a.routeId);
       const at = (staOrder, locNo) => locNo == null ? null :
         seq.find(x => x.stationSeq === staOrder - locNo) || null;
       const cur1 = at(a.staOrder, a.locationNo1), cur2 = at(a.staOrder, a.locationNo2);
@@ -117,7 +120,7 @@ async function renderHero() {
       // 지도 마커용 좌표: 차량번호가 위치 API와 일치하면 그 정류장, 아니면 도착정보의 정거장 전 기준
       let busStation = cur1;
       try {
-        const locs = await api.busLocations(state.apiKey, a.routeId);
+        const locs = await api.busLocations(effectiveKey(), a.routeId);
         const mine = locs.find(b => a.plateNo1 && b.plateNo === a.plateNo1);
         if (mine) busStation = seq.find(x => x.stationSeq === mine.stationSeq) || busStation;
       } catch { /* 위치 API 실패 시 도착정보 기준 위치 사용 */ }
@@ -127,7 +130,7 @@ async function renderHero() {
       } else latest.heroBus = null;
       // 초정밀버스 실제 GPS가 있으면 정류장 좌표 근사를 실제 좌표로 교체
       try {
-        const gps = await api.preciseBusLocation(state.apiKey,
+        const gps = await api.preciseBusLocation(effectiveKey(),
           { routeName: a.routeName, plateNo: a.plateNo1 });
         if (gps) {
           latest.heroBus = { lat: gps.lat, lng: gps.lng, gps: true,
@@ -218,7 +221,7 @@ async function renderStops() {
           <button class="icon-btn" data-act="del" title="삭제">✕</button>
         </div>
       </div>
-      <div class="stop-arrivals"><p class="empty">${state.apiKey ? "불러오는 중…" : "인증키 입력 후 실시간 도착정보가 표시됩니다."}</p></div>
+      <div class="stop-arrivals"><p class="empty">${effectiveKey() ? "불러오는 중…" : "인증키 입력 후 실시간 도착정보가 표시됩니다."}</p></div>
     </div>`).join("");
     wrap.querySelectorAll(".stop-box").forEach(box => {
       const stop = state.stops.find(s => s.id === box.dataset.stop);
@@ -226,12 +229,12 @@ async function renderStops() {
     });
   }
 
-  if (!state.apiKey) return;
+  if (!effectiveKey()) return;
   await Promise.all(sorted.map(async stop => {
     const box = wrap.querySelector(`[data-stop="${stop.id}"] .stop-arrivals`);
     try {
       const stationId = await resolveStationId(stop);
-      const { items, queryTime } = await api.stationArrivals(state.apiKey, stationId);
+      const { items, queryTime } = await api.stationArrivals(effectiveKey(), stationId);
       const list = (stop.routeFilter ? items.filter(a => a.routeName === stop.routeFilter) : items)
         .slice().sort((x, y) => (x.predictTime1 ?? 999) - (y.predictTime1 ?? 999));
       list.forEach(a => watchItems.push({
@@ -320,11 +323,11 @@ function wxCondition(w) {
   return h >= 6 && h < 19 ? "sun" : "clear-night";
 }
 
-async function renderWeather() {
+async function renderWeather(forceFallback = false) {
   const body = $("#weatherBody");
   try {
     const [w, air] = await Promise.all([
-      state.apiKey ? api.kmaWeather(state.apiKey) : api.openMeteoWeather(),
+      effectiveKey() && !forceFallback ? api.kmaWeather(effectiveKey()) : api.openMeteoWeather(),
       api.airQuality().catch(() => null),
     ]);
     $("#weatherSource").textContent = w.source;
@@ -374,11 +377,9 @@ async function renderWeather() {
     stopFx?.();
     stopFx = startWeatherFx($("#wxFx"), wxCondition(w));
   } catch (e) {
-    if (state.apiKey) {
+    if (effectiveKey() && !forceFallback) {
       try {
-        const keep = state.apiKey; state.apiKey = "";
-        await renderWeather();
-        state.apiKey = keep;
+        await renderWeather(true);
         $("#weatherSource").textContent = "기상청 실패 → Open-Meteo 폴백";
         body.insertAdjacentHTML("afterbegin",
           `<p class="error">기상청 조회 실패(${esc(e.message)}). 아래는 폴백 데이터입니다.</p>`);
@@ -400,13 +401,13 @@ const dateText = d => d && d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-$
 
 async function renderKr() {
   const body = $("#krBody");
-  if (!state.apiKey) {
+  if (!effectiveKey()) {
     body.innerHTML = `<p class="empty">인증키를 입력하면 코스피·코스닥과 관심 종목의 최근 종가(금융위원회 공공데이터, 일별 기준)가 표시됩니다.</p>
       <p class="small-note">실시간 호가는 공공데이터로 제공되지 않아 표시하지 않습니다.</p>`;
     return;
   }
   try {
-    const m = await api.krMarket(state.apiKey, state.stockCodes);
+    const m = await api.krMarket(effectiveKey(), state.stockCodes);
     latest.kr = [...m.indices, ...m.stocks];
     $("#krSource").textContent = m.source;
     const rows = [
@@ -521,13 +522,23 @@ const STATION_COORD = [37.4247, 126.9897]; // 정부과천청사역
 function divIcon(html, cls) {
   return L.divIcon({ className: "live-icon " + cls, html, iconSize: [38, 38], iconAnchor: [19, 19] });
 }
+// 지도 카드는 항상 1개만 유지한다. 어떤 경로로든 중복 삽입되면 첫 카드만 남기고 제거.
+function dedupeLiveMapCards() {
+  const cards = document.querySelectorAll("#liveMapCard");
+  cards.forEach((card, i) => { if (i > 0) card.remove(); });
+  const maps = document.querySelectorAll("#liveMap");
+  maps.forEach((el, i) => { if (i > 0) el.remove(); });
+}
 function updateLiveMap() {
+  dedupeLiveMapCards();
   const note = $("#liveMapNote");
   if (typeof L === "undefined") {
     note.textContent = "지도 라이브러리(CDN)를 불러오지 못했습니다. 네트워크를 확인하세요. 버스 트랙·리스트는 정상 동작합니다.";
     return;
   }
   if (!liveMap) {
+    const container = document.getElementById("liveMap");
+    if (container && container._leaflet_id) container._leaflet_id = undefined; // 재초기화 충돌 방지
     liveMap = L.map("liveMap", { scrollWheelZoom: false }).setView(STATION_COORD, 14);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "© OpenStreetMap contributors", maxZoom: 19,
@@ -605,7 +616,7 @@ function speakBriefing() {
 
 // ---------- 새로고침 정책 ----------
 async function refreshAll(manual = false) {
-  $("#keyBanner").classList.toggle("hidden", !!state.apiKey);
+  $("#keyBanner").classList.toggle("hidden", !!effectiveKey());
   watchItems = [];
   await Promise.allSettled([renderHero(), renderStops(), renderWeather(), renderKr(), renderUs(), renderTrain()]);
   updateLiveMap();
@@ -660,11 +671,11 @@ async function doSearch() {
   const type = $("#searchType").value;
   const box = $("#searchResults");
   if (!kw) { toast("검색어를 입력하세요"); return; }
-  if (!state.apiKey) { box.innerHTML = `<p class="error">검색에는 공공데이터 인증키가 필요합니다. 설정에서 먼저 입력하세요.</p>`; return; }
+  if (!effectiveKey()) { box.innerHTML = `<p class="error">검색에는 공공데이터 인증키가 필요합니다. 설정에서 먼저 입력하세요.</p>`; return; }
   box.innerHTML = `<p class="empty">검색 중…</p>`;
   try {
     if (type === "station") {
-      const list = await api.searchStations(state.apiKey, kw);
+      const list = await api.searchStations(effectiveKey(), kw);
       box.innerHTML = list.length ? list.slice(0, 20).map((s, i) => `
         <div class="result"><div><div class="r-name">${esc(s.stationName)}</div>
         <div class="r-meta">정류장번호 ${esc(s.mobileNo || "—")} · ${esc(s.regionName)}</div></div>
@@ -675,7 +686,7 @@ async function doSearch() {
         addStop({ stationName: s.stationName, mobileNo: s.mobileNo, stationId: s.stationId, x: s.x, y: s.y });
       }));
     } else {
-      const list = await api.searchRoutes(state.apiKey, kw);
+      const list = await api.searchRoutes(effectiveKey(), kw);
       box.innerHTML = list.length ? list.slice(0, 20).map((r, i) => `
         <div class="result"><div><div class="r-name">${esc(r.routeName)}번 <small>${esc(r.routeTypeName)}</small></div>
         <div class="r-meta">${esc(r.startStationName)} ↔ ${esc(r.endStationName)} · ${esc(r.regionName)}</div></div>
@@ -685,7 +696,7 @@ async function doSearch() {
         const r = list[Number(b.dataset.route)];
         box.innerHTML = `<p class="empty">${esc(r.routeName)}번 경유 정류장 불러오는 중…</p>`;
         try {
-          const seq = await api.routeStations(state.apiKey, r.routeId);
+          const seq = await api.routeStations(effectiveKey(), r.routeId);
           box.innerHTML = `<p class="hint">${esc(r.routeName)}번 경유 정류장 — 추가할 정류장을 고르세요. 추가하면 이 노선만 필터링해 보여줍니다.</p>` +
             seq.map((s, i) => `
             <div class="result"><div><div class="r-name">${s.stationSeq}. ${esc(s.stationName)}</div>
@@ -728,12 +739,12 @@ $("#mapHereBtn").addEventListener("click", () => {
 });
 $("#mapSearchBtn").addEventListener("click", async () => {
   const box = $("#mapResults");
-  if (!state.apiKey) { box.innerHTML = `<p class="error">주변 정류장 조회에는 인증키가 필요합니다.</p>`; return; }
+  if (!effectiveKey()) { box.innerHTML = `<p class="error">주변 정류장 조회에는 인증키가 필요합니다.</p>`; return; }
   if (!map) { initMap(); return; }
   const c = map.getCenter();
   box.innerHTML = `<p class="empty">주변 정류장 찾는 중…</p>`;
   try {
-    const list = await api.stationsAround(state.apiKey, c.lng, c.lat);
+    const list = await api.stationsAround(effectiveKey(), c.lng, c.lat);
     mapMarkers.forEach(m => m.remove()); mapMarkers = [];
     list.forEach(s => {
       if (Number.isFinite(s.y) && Number.isFinite(s.x)) {

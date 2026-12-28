@@ -377,36 +377,82 @@ export async function krMarket(key, stockCodes) {
   return out;
 }
 
-// ---------- 미국시장 (Stooq 일봉, 전일 종가) ----------
+// ---------- 미국시장 (전 거래일 종가) ----------
+// Stooq는 봇 검증 페이지/무CORS로 브라우저에서 자주 막힌다(2026-12-29 확인).
+// 소스를 순서대로 시도하고, 실제 사용한 출처를 반환한다. 가짜 데이터 금지.
+const US_INDICES = [
+  { name: "S&P 500", stooq: "^spx", yahoo: "^GSPC" },
+  { name: "나스닥 종합", stooq: "^ndq", yahoo: "^IXIC" },
+  { name: "다우존스", stooq: "^dji", yahoo: "^DJI" },
+];
+
+async function fetchTextTimeout(url, timeoutMs = 10000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new ApiError(`HTTP ${res.status}`, "HTTP");
+    return await res.text();
+  } finally { clearTimeout(t); }
+}
+
+function rowFromCloses(name, points) {
+  const pts = points.filter(x => x && x.date && Number.isFinite(x.close));
+  if (pts.length < 2) return null;
+  const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+  return {
+    name, date: last.date, close: last.close,
+    change: last.close - prev.close,
+    changeRate: prev.close ? (last.close - prev.close) / prev.close * 100 : null,
+  };
+}
+
+function parseStooqCsv(name, text) {
+  const lines = String(text || "").trim().split("\n");
+  if (!/^Date,Open,High,Low,Close/i.test(lines[0] || "")) return null; // 봇 검증 HTML 등 거부
+  return rowFromCloses(name, lines.slice(1).map(l => {
+    const [date, , , , close] = l.split(",");
+    return { date, close: Number(close) };
+  }));
+}
+
+function parseYahooChart(name, text) {
+  let j; try { j = JSON.parse(text); } catch { return null; }
+  const r = j?.chart?.result?.[0];
+  const ts = r?.timestamp || [];
+  const closes = r?.indicators?.quote?.[0]?.close || [];
+  const fmtDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+  return rowFromCloses(name, ts.map((t, i) => ({
+    date: fmtDate.format(new Date(t * 1000)), close: Number(closes[i]),
+  })));
+}
+
 export async function usMarket() {
-  const symbols = [["^SPX", "S&P 500"], ["^NDQ", "나스닥 종합"], ["^DJI", "다우존스"]];
-  const rows = [];
-  for (const [sym, name] of symbols) {
-    const url = `https://stooq.com/q/d/l/?s=${encodeURIComponent(sym.toLowerCase())}&i=d`;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 12000);
-    let text;
-    try {
-      const res = await fetch(url, { signal: ctrl.signal });
-      if (!res.ok) throw new ApiError(`Stooq HTTP ${res.status}`, "STOOQ");
-      text = await res.text();
-    } catch (e) {
-      if (e instanceof ApiError) throw e;
-      throw new ApiError("미국시장 데이터 연결 실패", "NETWORK");
-    } finally { clearTimeout(t); }
-    const lines = text.trim().split("\n").slice(1).filter(Boolean);
-    if (lines.length < 2) continue;
-    const parse = l => { const [date, open, high, low, close] = l.split(","); return { date, close: Number(close) }; };
-    const last = parse(lines[lines.length - 1]);
-    const prev = parse(lines[lines.length - 2]);
-    rows.push({
-      name, date: last.date, close: last.close,
-      change: last.close - prev.close,
-      changeRate: prev.close ? (last.close - prev.close) / prev.close * 100 : null,
-    });
+  const attempts = [
+    { source: "Stooq 일봉 종가 (전 거래일, 지연 데이터)",
+      url: ix => `https://stooq.com/q/d/l/?s=${encodeURIComponent(ix.stooq)}&i=d`,
+      parse: parseStooqCsv },
+    { source: "Yahoo Finance 일봉 종가 (전 거래일, 지연 데이터)",
+      url: ix => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ix.yahoo)}?range=10d&interval=1d`,
+      parse: parseYahooChart },
+    { source: "Yahoo Finance 일봉 종가 (전 거래일, 지연 데이터, 프록시 경유)",
+      url: ix => `https://corsproxy.io/?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ix.yahoo)}?range=10d&interval=1d`)}`,
+      parse: parseYahooChart },
+    { source: "Stooq 일봉 종가 (전 거래일, 지연 데이터, 프록시 경유)",
+      url: ix => `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://stooq.com/q/d/l/?s=${encodeURIComponent(ix.stooq)}&i=d`)}`,
+      parse: parseStooqCsv },
+  ];
+  let best = null;
+  for (const attempt of attempts) {
+    const settled = await Promise.allSettled(US_INDICES.map(async ix =>
+      attempt.parse(ix.name, await fetchTextTimeout(attempt.url(ix)))));
+    const rows = settled.map(x => x.status === "fulfilled" ? x.value : null).filter(Boolean);
+    if (rows.length === US_INDICES.length) return { source: attempt.source, rows };
+    if (rows.length && (!best || rows.length > best.rows.length))
+      best = { source: attempt.source, rows };
   }
-  if (!rows.length) throw new ApiError("미국시장 데이터를 받지 못했습니다.", "STOOQ_EMPTY");
-  return { source: "Stooq 일봉 종가 (전 거래일, 지연 데이터)", rows };
+  if (best) return best;
+  throw new ApiError("미국시장 데이터 연결 실패 (Stooq·Yahoo 모두 응답 없음)", "NETWORK");
 }
 
 // ---------- 경기도 버스 위치 (노선 위 차량들) ----------
