@@ -1,0 +1,10 @@
+{
+  "name": "gwacheon-monitor-app",
+  "version": "0.2.0",
+  "private": true,
+  "description": "과천 버스·날씨·시장 항시 모니터링 PWA (태블릿/폰/폴더블)",
+  "scripts": {
+    "serve": "python3 -m http.server 8765",
+    "check": "node --check js/app.js && node --check js/api.js && node --check js/store.js && node --check js/voice.js && node --check js/fx.js && node --check sw.js"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+.env
+.env.*
+!/.env.example
+# 인증키는 코드에 넣지 않는다 (앱 설정 화면 → localStorage)

@@ -1,0 +1,414 @@
+// 데이터 소스 계층. 모든 응답에 출처/기준시각을 붙여 UI가 정직하게 표시한다.
+// 가짜 데이터 금지: 실패하면 throw 하고 UI가 오류/안내를 보여준다.
+
+const GBIS = "https://apis.data.go.kr/6410000";
+const KMA = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0";
+const FSC_STOCK = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService";
+const FSC_INDEX = "https://apis.data.go.kr/1160100/service/GetMarketIndexInfoService";
+
+export class ApiError extends Error {
+  constructor(message, code) { super(message); this.code = code; }
+}
+
+async function fetchJson(url, timeoutMs = 12000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    const text = await res.text();
+    let json;
+    try { json = JSON.parse(text); }
+    catch {
+      const authMsg = text.match(/<returnAuthMsg>([^<]+)<\/returnAuthMsg>/)?.[1];
+      if (authMsg) throw new ApiError(`인증 오류: ${authMsg} — 활용신청/키를 확인하세요`, "AUTH");
+      throw new ApiError(`응답을 해석할 수 없습니다 (HTTP ${res.status})`, "PARSE");
+    }
+    if (!res.ok) throw new ApiError(`HTTP ${res.status} 오류`, "HTTP");
+    return json;
+  } catch (e) {
+    if (e.name === "AbortError") throw new ApiError("응답 시간 초과", "TIMEOUT");
+    if (e instanceof ApiError) throw e;
+    throw new ApiError("네트워크 연결 실패 (CORS/오프라인 가능)", "NETWORK");
+  } finally { clearTimeout(t); }
+}
+
+// 포털 Encoding 키를 붙여넣어도 이중 인코딩되지 않게 정규화
+export const encKey = k => {
+  const t = String(k || "").trim();
+  try { return encodeURIComponent(/%[0-9a-f]{2}/i.test(t) ? decodeURIComponent(t) : t); }
+  catch { return encodeURIComponent(t); }
+};
+
+function requireKey(key) {
+  if (!key) throw new ApiError("공공데이터 인증키가 필요합니다. 설정에서 입력하세요.", "NO_KEY");
+}
+
+// ---------- 경기도 버스 ----------
+function gbisItems(json) {
+  const header = json?.response?.msgHeader;
+  if (header && Number(header.resultCode) === 4) return []; // 결과 없음 = 빈 목록
+  if (header && Number(header.resultCode) !== 0) {
+    throw new ApiError(`경기버스 API: ${header.resultMessage || "오류"} (코드 ${header.resultCode})`, "GBIS");
+  }
+  const body = json?.response?.msgBody;
+  if (!body) return [];
+  const list = Object.values(body).find(Array.isArray);
+  if (list) return list;
+  const single = Object.values(body).find(v => v && typeof v === "object");
+  return single ? [single] : [];
+}
+const gbis = (path, key, params) =>
+  fetchJson(`${GBIS}${path}?serviceKey=${encKey(key)}&format=json&${new URLSearchParams(params)}`);
+
+// 정류장명/번호 검색 → [{stationId, stationName, mobileNo, regionName, x, y}]
+export async function searchStations(key, keyword) {
+  requireKey(key);
+  const json = await gbis("/busstationservice/v2/getBusStationListv2", key, { keyword });
+  return gbisItems(json).map(s => ({
+    stationId: String(s.stationId), stationName: s.stationName,
+    mobileNo: String(s.mobileNo ?? "").trim(), regionName: s.regionName || "",
+    x: Number(s.x), y: Number(s.y),
+  }));
+}
+
+// 좌표 주변 정류장 (지도 추가용)
+export async function stationsAround(key, x, y) {
+  requireKey(key);
+  const json = await gbis("/busstationservice/v2/getBusStationAroundListv2", key, { x, y });
+  return gbisItems(json).map(s => ({
+    stationId: String(s.stationId), stationName: s.stationName,
+    mobileNo: String(s.mobileNo ?? "").trim(), regionName: s.regionName || "",
+    x: Number(s.x), y: Number(s.y),
+  }));
+}
+
+// 버스번호 검색 → [{routeId, routeName, routeTypeName, regionName, startStationName, endStationName}]
+export async function searchRoutes(key, keyword) {
+  requireKey(key);
+  const json = await gbis("/busrouteservice/v2/getBusRouteListv2", key, { keyword });
+  return gbisItems(json).map(r => ({
+    routeId: String(r.routeId), routeName: String(r.routeName),
+    routeTypeName: r.routeTypeName || "", regionName: r.regionName || "",
+    startStationName: r.startStationName || "", endStationName: r.endStationName || "",
+  }));
+}
+
+// 정류장 전체 노선 도착정보
+export async function stationArrivals(key, stationId) {
+  requireKey(key);
+  const json = await gbis("/busarrivalservice/v2/getBusArrivalListv2", key, { stationId });
+  const queryTime = json?.response?.msgHeader?.queryTime || null;
+  const items = gbisItems(json).map(a => ({
+    routeId: String(a.routeId), routeName: String(a.routeName),
+    routeDestName: a.routeDestName || "", staOrder: Number(a.staOrder),
+    predictTime1: numOrNull(a.predictTime1), predictTime2: numOrNull(a.predictTime2),
+    locationNo1: numOrNull(a.locationNo1), locationNo2: numOrNull(a.locationNo2),
+    plateNo1: a.plateNo1 || "", plateNo2: a.plateNo2 || "",
+    remainSeatCnt1: numOrNull(a.remainSeatCnt1), remainSeatCnt2: numOrNull(a.remainSeatCnt2),
+    crowded1: numOrNull(a.crowded1), crowded2: numOrNull(a.crowded2),
+    lowPlate1: a.lowPlate1 === 1 || a.lowPlate1 === "1",
+    flag: a.flag || "",
+  }));
+  items.sort((x, y) => (x.predictTime1 ?? 999) - (y.predictTime1 ?? 999));
+  return { items, queryTime };
+}
+
+// 노선 경유 정류장 순서 (버스 현재 위치를 정류장명으로 바꾸기 위함)
+const routeStationsCache = new Map();
+export async function routeStations(key, routeId) {
+  if (routeStationsCache.has(routeId)) return routeStationsCache.get(routeId);
+  requireKey(key);
+  const json = await gbis("/busrouteservice/v2/getBusRouteStationListv2", key, { routeId });
+  const items = gbisItems(json).map(s => ({
+    stationSeq: Number(s.stationSeq), stationId: String(s.stationId),
+    stationName: s.stationName, mobileNo: String(s.mobileNo ?? "").trim(),
+    x: Number(s.x), y: Number(s.y),
+  })).sort((a, b) => a.stationSeq - b.stationSeq);
+  routeStationsCache.set(routeId, items);
+  return items;
+}
+
+function numOrNull(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+// ---------- 기상청 (과천 격자 nx=59, ny=123) ----------
+const NX = 59, NY = 123;
+function kmaBaseDateTime(now = new Date()) {
+  // 초단기실황: 매시 40분 이후 제공 → 안전하게 45분 기준으로 직전 정시 사용
+  const d = new Date(now);
+  if (d.getMinutes() < 45) d.setHours(d.getHours() - 1);
+  return { base_date: ymd(d), base_time: `${String(d.getHours()).padStart(2, "0")}00` };
+}
+function kmaVilageBase(now = new Date()) {
+  // 단기예보 발표: 02,05,08,11,14,17,20,23시 (+10분 후 제공)
+  const slots = [23, 20, 17, 14, 11, 8, 5, 2];
+  const d = new Date(now);
+  const h = d.getHours() + d.getMinutes() / 60;
+  const slot = slots.find(s => h >= s + 0.2);
+  if (slot === undefined) { d.setDate(d.getDate() - 1); return { base_date: ymd(d), base_time: "2300" }; }
+  return { base_date: ymd(d), base_time: `${String(slot).padStart(2, "0")}00` };
+}
+const ymd = d => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+
+function kmaItems(json) {
+  const header = json?.response?.header;
+  if (header && header.resultCode !== "00") {
+    throw new ApiError(`기상청 API: ${header.resultMsg || "오류"} (코드 ${header.resultCode})`, "KMA");
+  }
+  const item = json?.response?.body?.items?.item;
+  return Array.isArray(item) ? item : item ? [item] : [];
+}
+const kma = (op, key, params) => fetchJson(
+  `${KMA}/${op}?serviceKey=${encKey(key)}&dataType=JSON&numOfRows=1000&pageNo=1&nx=${NX}&ny=${NY}&${new URLSearchParams(params)}`);
+
+export async function kmaWeather(key) {
+  requireKey(key);
+  const ncstBase = kmaBaseDateTime();
+  const vilBase = kmaVilageBase();
+  const [ncst, vil] = await Promise.all([
+    kma("getUltraSrtNcst", key, ncstBase),
+    kma("getVilageFcst", key, vilBase),
+  ]);
+  const now = {};
+  for (const i of kmaItems(ncst)) now[i.category] = i.obsrValue;
+  const fcst = kmaItems(vil);
+  const byTime = new Map();
+  for (const i of fcst) {
+    const k = `${i.fcstDate}${i.fcstTime}`;
+    if (!byTime.has(k)) byTime.set(k, { date: i.fcstDate, time: i.fcstTime });
+    byTime.get(k)[i.category] = i.fcstValue;
+  }
+  const today = ymd(new Date());
+  const nowKey = `${today}${String(new Date().getHours()).padStart(2, "0")}00`;
+  const allHours = [...byTime.values()].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  const hours = allHours.filter(h => h.date + h.time >= nowKey);
+  const todayHours = allHours.filter(h => h.date === today);
+  const tmn = todayHours.find(h => h.TMN !== undefined)?.TMN;
+  const tmx = todayHours.find(h => h.TMX !== undefined)?.TMX;
+  const dailyMap = new Map();
+  for (const h of allHours) {
+    if (!dailyMap.has(h.date)) dailyMap.set(h.date, { date: h.date, tmps: [], pops: [], sky: null, pty: 0, tmn: null, tmx: null });
+    const d = dailyMap.get(h.date);
+    if (h.TMP !== undefined) d.tmps.push(Number(h.TMP));
+    if (h.POP !== undefined) d.pops.push(Number(h.POP));
+    if (h.TMN !== undefined) d.tmn = Number(h.TMN);
+    if (h.TMX !== undefined) d.tmx = Number(h.TMX);
+    if (h.time === "1200" || (d.sky == null && h.SKY !== undefined)) d.sky = numOrNull(h.SKY);
+    if (Number(h.PTY) > 0) d.pty = Number(h.PTY);
+  }
+  const daily = [...dailyMap.values()].filter(d => d.date >= today).slice(0, 4).map(d => ({
+    date: d.date, tmn: d.tmn ?? (d.tmps.length ? Math.min(...d.tmps) : null),
+    tmx: d.tmx ?? (d.tmps.length ? Math.max(...d.tmps) : null),
+    popMax: d.pops.length ? Math.max(...d.pops) : null, sky: d.sky, pty: d.pty,
+  }));
+  return {
+    source: "기상청 단기예보·초단기실황 (과천 격자)",
+    baseTime: `${ncstBase.base_date} ${ncstBase.base_time.slice(0, 2)}시 실황`,
+    temp: numOrNull(now.T1H), humidity: numOrNull(now.REH), wind: numOrNull(now.WSD),
+    windDir: numOrNull(now.VEC), rain1h: numOrNull(now.RN1), pty: numOrNull(now.PTY),
+    tmn: numOrNull(tmn), tmx: numOrNull(tmx),
+    feels: feelsLike(numOrNull(now.T1H), numOrNull(now.WSD), numOrNull(now.REH)),
+    daily,
+    hours: hours.filter(h => h.TMP !== undefined).slice(0, 24).map(h => ({
+      date: h.date, time: h.time, tmp: numOrNull(h.TMP), pop: numOrNull(h.POP),
+      sky: numOrNull(h.SKY), pty: numOrNull(h.PTY),
+      reh: numOrNull(h.REH), wsd: numOrNull(h.WSD), vec: numOrNull(h.VEC),
+      pcp: h.PCP || null, sno: h.SNO || null,
+    })),
+  };
+}
+
+export function feelsLike(temp, windMs, humidity) {
+  if (temp == null) return null;
+  if (temp <= 10 && windMs != null && windMs > 1.3) {
+    const v = Math.pow(windMs * 3.6, 0.16);
+    return Math.round((13.12 + 0.6215 * temp - 11.37 * v + 0.3965 * v * temp) * 10) / 10;
+  }
+  if (temp >= 27 && humidity != null) {
+    const t = temp, r = humidity;
+    const hi = -8.784695 + 1.61139411 * t + 2.338549 * r - 0.14611605 * t * r
+      - 0.012308094 * t * t - 0.016424828 * r * r + 0.002211732 * t * t * r
+      + 0.00072546 * t * r * r - 0.000003582 * t * t * r * r;
+    return Math.round(hi * 10) / 10;
+  }
+  return temp;
+}
+
+// 키 없을 때 폴백: Open-Meteo (비공식, 화면에 폴백임을 명시)
+export async function openMeteoWeather() {
+  const url = "https://api.open-meteo.com/v1/forecast?latitude=37.4292&longitude=126.9876" +
+    "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,surface_pressure" +
+    "&hourly=temperature_2m,precipitation_probability,weather_code,relative_humidity_2m,wind_speed_10m,apparent_temperature" +
+    "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset,uv_index_max,weather_code" +
+    "&timezone=Asia%2FSeoul&forecast_days=7";
+  const j = await fetchJson(url);
+  const n = new Date();
+  const from = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}T${String(n.getHours()).padStart(2, "0")}`;
+  const hours = (j.hourly?.time || []).map((t, i) => ({
+    at: t, date: t.slice(0, 10).replaceAll("-", ""), time: t.slice(11, 13) + "00",
+    tmp: j.hourly.temperature_2m[i],
+    pop: j.hourly.precipitation_probability?.[i] ?? null, code: j.hourly.weather_code?.[i],
+    reh: j.hourly.relative_humidity_2m?.[i] ?? null,
+    wsd: j.hourly.wind_speed_10m?.[i] != null ? Math.round(j.hourly.wind_speed_10m[i] / 3.6 * 10) / 10 : null,
+    feels: j.hourly.apparent_temperature?.[i] ?? null,
+  })).filter(h => h.at.slice(0, 13) >= from).slice(0, 24);
+  const daily = (j.daily?.time || []).map((t, i) => ({
+    date: t.replaceAll("-", ""), code: j.daily.weather_code?.[i],
+    tmn: j.daily.temperature_2m_min?.[i] ?? null, tmx: j.daily.temperature_2m_max?.[i] ?? null,
+    popMax: j.daily.precipitation_probability_max?.[i] ?? null,
+    precipSum: j.daily.precipitation_sum?.[i] ?? null,
+    uvMax: j.daily.uv_index_max?.[i] ?? null,
+  }));
+  return {
+    source: "Open-Meteo 폴백 (기상청 키 입력 시 기상청으로 전환)",
+    baseTime: j.current?.time ? j.current.time.replace("T", " ") + " 기준" : "",
+    temp: j.current?.temperature_2m ?? null, feels: j.current?.apparent_temperature ?? null,
+    humidity: j.current?.relative_humidity_2m ?? null,
+    wind: j.current?.wind_speed_10m != null ? Math.round(j.current.wind_speed_10m / 3.6 * 10) / 10 : null,
+    rain1h: j.current?.precipitation ?? null, code: j.current?.weather_code,
+    tmn: j.daily?.temperature_2m_min?.[0] ?? null, tmx: j.daily?.temperature_2m_max?.[0] ?? null,
+    popMax: j.daily?.precipitation_probability_max?.[0] ?? null,
+    sunrise: j.daily?.sunrise?.[0]?.slice(11, 16), sunset: j.daily?.sunset?.[0]?.slice(11, 16),
+    windDir: j.current?.wind_direction_10m ?? null,
+    gust: j.current?.wind_gusts_10m != null ? Math.round(j.current.wind_gusts_10m / 3.6 * 10) / 10 : null,
+    pressure: j.current?.surface_pressure ?? null,
+    uvMax: j.daily?.uv_index_max?.[0] ?? null,
+    daily, hours,
+  };
+}
+
+// ---------- 금융위원회 (국내 지수/종목 일별) ----------
+function fscItems(json) {
+  const header = json?.response?.header;
+  if (header && header.resultCode !== "00") {
+    throw new ApiError(`금융위 API: ${header.resultMsg || "오류"} (코드 ${header.resultCode})`, "FSC");
+  }
+  const item = json?.response?.body?.items?.item;
+  return Array.isArray(item) ? item : item ? [item] : [];
+}
+export async function krMarket(key, stockCodes) {
+  requireKey(key);
+  const out = { source: "금융위원회 공공데이터 (일별 종가 기준, 실시간 아님)", indices: [], stocks: [] };
+  for (const idxNm of ["코스피", "코스닥"]) {
+    const j = await fetchJson(`${FSC_INDEX}/getStockMarketIndex?serviceKey=${encKey(key)}&resultType=json&numOfRows=1&pageNo=1&idxNm=${encodeURIComponent(idxNm)}`);
+    const it = fscItems(j)[0];
+    if (it) out.indices.push({
+      name: idxNm, date: it.basDt, close: numOrNull(it.clpr),
+      change: numOrNull(it.vs), changeRate: numOrNull(it.fltRt),
+    });
+  }
+  for (const code of stockCodes) {
+    const j = await fetchJson(`${FSC_STOCK}/getStockPriceInfo?serviceKey=${encKey(key)}&resultType=json&numOfRows=1&pageNo=1&likeSrtnCd=${encodeURIComponent(code)}`);
+    const it = fscItems(j).find(x => String(x.srtnCd) === code);
+    if (it) out.stocks.push({
+      name: it.itmsNm, code, date: it.basDt, close: numOrNull(it.clpr),
+      change: numOrNull(it.vs), changeRate: numOrNull(it.fltRt),
+    });
+  }
+  if (!out.indices.length && !out.stocks.length) throw new ApiError("금융위 API에서 데이터를 받지 못했습니다. 활용신청 여부를 확인하세요.", "FSC_EMPTY");
+  return out;
+}
+
+// ---------- 미국시장 (Stooq 일봉, 전일 종가) ----------
+export async function usMarket() {
+  const symbols = [["^SPX", "S&P 500"], ["^NDQ", "나스닥 종합"], ["^DJI", "다우존스"]];
+  const rows = [];
+  for (const [sym, name] of symbols) {
+    const url = `https://stooq.com/q/d/l/?s=${encodeURIComponent(sym.toLowerCase())}&i=d`;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 12000);
+    let text;
+    try {
+      const res = await fetch(url, { signal: ctrl.signal });
+      if (!res.ok) throw new ApiError(`Stooq HTTP ${res.status}`, "STOOQ");
+      text = await res.text();
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw new ApiError("미국시장 데이터 연결 실패", "NETWORK");
+    } finally { clearTimeout(t); }
+    const lines = text.trim().split("\n").slice(1).filter(Boolean);
+    if (lines.length < 2) continue;
+    const parse = l => { const [date, open, high, low, close] = l.split(","); return { date, close: Number(close) }; };
+    const last = parse(lines[lines.length - 1]);
+    const prev = parse(lines[lines.length - 2]);
+    rows.push({
+      name, date: last.date, close: last.close,
+      change: last.close - prev.close,
+      changeRate: prev.close ? (last.close - prev.close) / prev.close * 100 : null,
+    });
+  }
+  if (!rows.length) throw new ApiError("미국시장 데이터를 받지 못했습니다.", "STOOQ_EMPTY");
+  return { source: "Stooq 일봉 종가 (전 거래일, 지연 데이터)", rows };
+}
+
+// ---------- 경기도 버스 위치 (노선 위 차량들) ----------
+export async function busLocations(key, routeId) {
+  requireKey(key);
+  const json = await gbis("/buslocationservice/v2/getBusLocationListv2", key, { routeId });
+  return gbisItems(json).map(b => ({
+    stationId: String(b.stationId), stationSeq: numOrNull(b.stationSeq),
+    plateNo: b.plateNo || "", remainSeatCnt: numOrNull(b.remainSeatCnt),
+    crowded: numOrNull(b.crowded), lowPlate: b.lowPlate === 1 || b.lowPlate === "1",
+    endBus: b.endBus === 1 || b.endBus === "1",
+  }));
+}
+
+// ---------- 서울 지하철 실시간 도착 (정부과천청사역 4호선) ----------
+// 서울 열린데이터광장 realtimeStationArrival. 별도 인증키 필요.
+export async function subwayArrivals(seoulKey, stationName = "정부과천청사") {
+  if (!seoulKey) throw new ApiError("서울 열린데이터광장 인증키가 필요합니다. 설정에서 입력하세요.", "NO_SEOUL_KEY");
+  const url = `https://swopenapi.seoul.go.kr/api/subway/${encodeURIComponent(seoulKey.trim())}` +
+    `/json/realtimeStationArrival/0/30/${encodeURIComponent(stationName)}`;
+  const j = await fetchJson(url);
+  const code = j?.errorMessage?.code || j?.code;
+  if (code && code !== "INFO-000") {
+    throw new ApiError(`서울 지하철 API: ${j.errorMessage?.message || j.message || code}`, "SEOUL");
+  }
+  const list = (j?.realtimeArrivalList || []).filter(a => String(a.subwayId) === "1004");
+  return {
+    source: "서울 열린데이터광장 지하철 실시간 도착정보",
+    items: list.map(a => ({
+      updnLine: a.updnLine || "",           // 상행(불암산 방면) / 하행(오이도 방면)
+      trainLineNm: a.trainLineNm || "",     // 예: 불암산행 - 과천방면
+      destName: a.bstatnNm || "",
+      arvlMsg2: a.arvlMsg2 || "",           // 예: 전역 출발, 3분 후 도착
+      arvlMsg3: a.arvlMsg3 || "",           // 현재 위치 역명
+      barvlDt: correctedBarvlDt(a),         // 도착까지 초 (수신시각 경과 보정, 정보없음 0은 null)
+      btrainNo: a.btrainNo || "",           // 열차번호 (차량 식별)
+      arvlCd: numOrNull(a.arvlCd),
+      recptnDt: a.recptnDt || "",
+    })).sort((x, y) => (x.barvlDt ?? 99999) - (y.barvlDt ?? 99999)),
+  };
+}
+
+function correctedBarvlDt(a) {
+  let sec = numOrNull(a.barvlDt);
+  if (sec == null) return null;
+  if (sec === 0) {
+    // 서울 API는 시간 정보가 없을 때도 0을 줄 수 있어, 도착/진입이 확인될 때만 0으로 인정
+    const cd = numOrNull(a.arvlCd);
+    const msg = a.arvlMsg2 || "";
+    return (cd === 0 || cd === 1 || /도착|진입/.test(msg)) ? 0 : null;
+  }
+  const recv = a.recptnDt ? new Date(String(a.recptnDt).replace(" ", "T")) : null;
+  if (recv && Number.isFinite(recv.getTime())) {
+    const elapsed = (Date.now() - recv.getTime()) / 1000;
+    if (elapsed > 0 && elapsed < 600) sec = Math.max(0, sec - elapsed);
+  }
+  return sec;
+}
+
+// ---------- 대기질 (Open-Meteo Air Quality, 키 불필요) ----------
+export async function airQuality() {
+  const url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.4292&longitude=126.9876" +
+    "&current=pm10,pm2_5&timezone=Asia%2FSeoul";
+  const j = await fetchJson(url);
+  return {
+    source: "Open-Meteo 대기질 (과천 좌표)",
+    pm10: j.current?.pm10 ?? null, pm25: j.current?.pm2_5 ?? null,
+    time: j.current?.time ? j.current.time.replace("T", " ") : "",
+  };
+}

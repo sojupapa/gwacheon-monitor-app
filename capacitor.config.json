@@ -1,0 +1,6 @@
+{
+  "appId": "com.gwacheon.monitor",
+  "appName": "과천 모니터",
+  "webDir": ".",
+  "server": { "androidScheme": "https" }
+}
