@@ -469,12 +469,17 @@ export async function usMarket() {
     { source: "Yahoo Finance 일봉 종가 (전 거래일, 지연 데이터)",
       url: ix => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ix.yahoo)}?range=10d&interval=1d`,
       parse: parseYahooChart },
+    // corsproxy.io는 2026-12-29 라이브 확인 결과 API 키를 요구(HTTP 401)해 제외.
+    // 프록시는 allorigins raw 우선, codetabs를 마지막 폴백으로 둔다.
     { source: "Yahoo Finance 일봉 종가 (전 거래일, 지연 데이터, 프록시 경유)",
-      url: ix => `https://corsproxy.io/?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ix.yahoo)}?range=10d&interval=1d`)}`,
+      url: ix => `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ix.yahoo)}?range=10d&interval=1d`)}`,
       parse: parseYahooChart },
     { source: "Stooq 일봉 종가 (전 거래일, 지연 데이터, 프록시 경유)",
       url: ix => `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://stooq.com/q/d/l/?s=${encodeURIComponent(ix.stooq)}&i=d`)}`,
       parse: parseStooqCsv },
+    { source: "Yahoo Finance 일봉 종가 (전 거래일, 지연 데이터, 프록시 경유)",
+      url: ix => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ix.yahoo)}?range=10d&interval=1d`)}`,
+      parse: parseYahooChart },
   ];
   let best = null;
   for (const attempt of attempts) {
@@ -507,9 +512,11 @@ export async function busLocations(key, routeId) {
 // 정부과천청사역은 INFO-200(해당하는 데이터가 없습니다)이 돌아올 수 있다.
 // 그 경우 가짜 도착시간을 만들지 않고 미제공 사실과 시간표 대안을 안내한다.
 // swopenapi는 브라우저 직접 호출이 CORS/네트워크로 막힐 때가 있어,
-// 미국시장과 같은 소스 체인을 쓴다: 직접 → corsproxy.io → allorigins raw.
-// 네트워크/시간초과/비JSON(PARSE, 프록시의 HTML 오류 페이지 포함)일 때만
-// 다음 소스로 넘어가고, 인증 오류(AUTH)와 서울 API가 JSON으로 돌려준
+// 소스 체인을 쓴다: 직접 → allorigins raw → codetabs.
+// (corsproxy.io는 2026-12-29 라이브 확인 결과 API 키 요구 HTTP 401이라 제외)
+// 네트워크/시간초과/비JSON(PARSE, 프록시의 HTML 오류 페이지 포함)이면
+// 다음 소스로 넘어간다. 프록시 자체의 HTTP 오류(401/403 등)도 다음 소스로
+// 넘기되, 직접 호출의 인증 오류(AUTH)와 서울 API가 JSON으로 돌려준
 // 오류 코드(INFO-200 미제공 포함)는 확정 응답이라 재시도하지 않는다.
 const SEOUL_SUBWAY_TIMEOUT_MS = 6000;
 const SEOUL_PROXY_TIMEOUT_MS = 10000;
@@ -519,9 +526,9 @@ async function fetchSeoulSubwayJson(url) {
   const plain = url.replace(/^https:/, "http:");
   const attempts = [
     { url, viaProxy: false, timeoutMs: SEOUL_SUBWAY_TIMEOUT_MS },
-    { url: `https://corsproxy.io/?url=${encodeURIComponent(plain)}`,
-      viaProxy: true, timeoutMs: SEOUL_PROXY_TIMEOUT_MS },
     { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(plain)}`,
+      viaProxy: true, timeoutMs: SEOUL_PROXY_TIMEOUT_MS },
+    { url: `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(plain)}`,
       viaProxy: true, timeoutMs: SEOUL_PROXY_TIMEOUT_MS },
   ];
   let lastError = null;
@@ -533,8 +540,12 @@ async function fetchSeoulSubwayJson(url) {
         throw new ApiError("예상하지 못한 응답 형식", "PARSE");
       return { json, viaProxy: attempt.viaProxy };
     } catch (e) {
+      // 프록시 시도의 HTTP/AUTH는 프록시 자체 오류(키 요구 401 등)로 보고
+      // 다음 소스로 넘긴다. 서울 API의 인증/미제공 응답은 JSON 코드로 오므로
+      // 여기서 걸리지 않는다.
       const retryable = e instanceof ApiError &&
-        (e.code === "TIMEOUT" || e.code === "NETWORK" || e.code === "PARSE");
+        (e.code === "TIMEOUT" || e.code === "NETWORK" || e.code === "PARSE" ||
+         (attempt.viaProxy && (e.code === "HTTP" || e.code === "AUTH")));
       if (!retryable) throw e;
       lastError = e;
     }
