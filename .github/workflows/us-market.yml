@@ -1,0 +1,32 @@
+name: Update US market data
+
+on:
+  schedule:
+    - cron: "0 23 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: us-market
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch US indices (Stooq, Yahoo fallback)
+        run: python3 scripts/update_us_market.py
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- data/us-market.json; then
+            echo "변경 없음"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/us-market.json
+          git commit -m "미국시장 종가 갱신 (GitHub Actions)"
+          git push
