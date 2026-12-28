@@ -378,8 +378,9 @@ export async function krMarket(key, stockCodes) {
 }
 
 // ---------- 미국시장 (전 거래일 종가) ----------
-// Stooq는 봇 검증 페이지/무CORS로 브라우저에서 자주 막힌다(2026-12-29 확인).
-// 소스를 순서대로 시도하고, 실제 사용한 출처를 반환한다. 가짜 데이터 금지.
+// 브라우저에서 Stooq/Yahoo 직접·프록시 경유 모두 막혀(2026-12-29 라이브 확인),
+// GitHub Actions가 매일 서버측에서 받아 커밋한 같은 출처 data/us-market.json을
+// 먼저 읽는다. 실패하면 기존 소스 체인을 폴백으로 시도한다. 가짜 데이터 금지.
 const US_INDICES = [
   { name: "S&P 500", stooq: "^spx", yahoo: "^GSPC" },
   { name: "나스닥 종합", stooq: "^ndq", yahoo: "^IXIC" },
@@ -427,7 +428,40 @@ function parseYahooChart(name, text) {
   })));
 }
 
+// data/us-market.json 형식: {source, updatedAt, indices:[{name, symbol, date, close, prevDate, prevClose}]}
+export function parseUsMarketJson(json) {
+  const rows = (json?.indices || []).map(ix => {
+    const close = numOrNull(ix?.close), prevClose = numOrNull(ix?.prevClose);
+    if (!ix?.name || !ix?.date || close == null || prevClose == null) return null;
+    return {
+      name: ix.name, date: ix.date, close,
+      change: close - prevClose,
+      changeRate: prevClose ? (close - prevClose) / prevClose * 100 : null,
+    };
+  }).filter(Boolean);
+  if (rows.length !== US_INDICES.length) return null;
+  const baseDate = rows.map(r => r.date).sort().at(-1);
+  return {
+    source: `${json.source || "Stooq 일봉"} · GitHub Actions 갱신 (${baseDate} 종가, 전 거래일)`,
+    rows,
+  };
+}
+
+async function usMarketFromStaticJson() {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(`data/us-market.json?t=${Date.now()}`,
+      { signal: ctrl.signal, cache: "no-store" });
+    if (!res.ok) return null;
+    return parseUsMarketJson(await res.json());
+  } catch { return null; }
+  finally { clearTimeout(t); }
+}
+
 export async function usMarket() {
+  const fromJson = await usMarketFromStaticJson();
+  if (fromJson) return fromJson;
   const attempts = [
     { source: "Stooq 일봉 종가 (전 거래일, 지연 데이터)",
       url: ix => `https://stooq.com/q/d/l/?s=${encodeURIComponent(ix.stooq)}&i=d`,

@@ -61,8 +61,13 @@
 - 일별 종가 기준임을 화면에 명시. 실시간 대안: 한국투자증권 Open API 등 (서버 프록시 권장)
 
 ### 미국시장
-- Stooq 일봉 CSV (^SPX, ^NDQ, ^DJI) 전 거래일 종가. 지연 데이터 명시.
-- 한국시간 아침 = 전날 미국장 마감. 휴장일이면 마지막 거래일 날짜가 그대로 표시된다.
+- 브라우저에서 Stooq/Yahoo 직접·프록시 경유가 모두 막혀(2026-12-29 라이브 확인),
+  GitHub Actions(`.github/workflows/us-market.yml`)가 매일 08:00 KST에
+  `scripts/update_us_market.py`로 Stooq 일봉 CSV(^SPX, ^NDQ, ^DJI, 실패 시 Yahoo
+  chart API 폴백)를 받아 `data/us-market.json`으로 커밋한다. 앱은 같은 출처의
+  그 JSON을 먼저 읽고, 실패하면 기존 브라우저 소스 체인으로 폴백한다.
+- 전 거래일 종가, 출처와 기준일 명시. 한국시간 아침 = 전날 미국장 마감.
+  휴장일이면 마지막 거래일 날짜가 그대로 표시된다.
 
 ## 호출량 추정
 
@@ -102,3 +107,6 @@ GBIS 결과없음(코드 4)을 빈 목록으로 처리, 단건 객체 응답 방
   자동재생 정책상 설정의 테스트 버튼 제스처 필요. 전체 설명 버튼 + 자동 낭독 옵션(기본 꺼짐).
 - 배포: .github/workflows/pages.yml (configure-pages enablement, upload-pages-artifact, deploy-pages).
 - 아이콘: SVG any 포함. PNG는 커넥터 스냅샷 푸시로 못 올라갈 수 있어 README에 한계 명시.
+
+## 배포 주의 (2026-12-29)
+- js/config.js의 DEFAULT_DATA_GO_KR_KEY에는 사용자 승인으로 실제 공공데이터 키가 GitHub 웹에서 직접 입력됨 (공개 저장소). 이후 스냅샷 푸시 시 js/config.js를 제외할 것 (로컬 빈 값으로 덮어쓰면 키가 사라짐).

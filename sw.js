@@ -1,5 +1,5 @@
 // 앱 셸 캐시 (데이터 API 응답은 캐시하지 않음 — 항상 최신 조회)
-const CACHE = "gwacheon-monitor-shell-v3";
+const CACHE = "gwacheon-monitor-shell-v4";
 const SHELL = ["./", "index.html", "css/app.css", "js/app.js", "js/api.js", "js/store.js",
   "manifest.webmanifest", "icons/icon.svg", "js/voice.js", "js/fx.js", "js/config.js"];
 self.addEventListener("install", e => {
@@ -12,6 +12,11 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return; // API는 네트워크 직행
+  if (url.pathname.includes("/data/")) {
+    // 미국시장 JSON 등 데이터 파일은 캐시에 넣지 않고 network-first (오프라인 때만 기존 캐시)
+    e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+    return;
+  }
   e.respondWith(
     fetch(e.request).then(res => {
       const copy = res.clone();

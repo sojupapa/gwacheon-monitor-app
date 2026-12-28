@@ -1,0 +1,30 @@
+{
+  "source": "Yahoo Finance 일봉",
+  "updatedAt": "2026-12-28T23:00:10+00:00",
+  "indices": [
+    {
+      "name": "S&P 500",
+      "symbol": "^SPX",
+      "date": "2026-12-28",
+      "close": 7418.97,
+      "prevDate": "2026-12-24",
+      "prevClose": 7430.93
+    },
+    {
+      "name": "나스닥 종합",
+      "symbol": "^NDQ",
+      "date": "2026-12-28",
+      "close": 25090.63,
+      "prevDate": "2026-12-24",
+      "prevClose": 25187.15
+    },
+    {
+      "name": "다우존스",
+      "symbol": "^DJI",
+      "date": "2026-12-28",
+      "close": 50481.92,
+      "prevDate": "2026-12-24",
+      "prevClose": 50539.15
+    }
+  ]
+}
