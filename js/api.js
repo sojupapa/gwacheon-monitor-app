@@ -506,23 +506,42 @@ export async function busLocations(key, routeId) {
 // 주의: 데이터셋 안내상 "서울시 이외의 역구간은 미제공"이라, 과천 소재
 // 정부과천청사역은 INFO-200(해당하는 데이터가 없습니다)이 돌아올 수 있다.
 // 그 경우 가짜 도착시간을 만들지 않고 미제공 사실과 시간표 대안을 안내한다.
-// swopenapi 응답이 느릴 때가 있어 타임아웃을 기본(12초)보다 길게 잡고,
-// 시간 초과/네트워크 실패에 한해 1회만 재시도한다(인증·미제공 오류는 재시도 무의미).
+// swopenapi는 브라우저 직접 호출이 CORS/네트워크로 막힐 때가 있어,
+// 미국시장과 같은 소스 체인을 쓴다: 직접 → corsproxy.io → allorigins raw.
+// 네트워크/시간초과/비JSON(PARSE, 프록시의 HTML 오류 페이지 포함)일 때만
+// 다음 소스로 넘어가고, 인증 오류(AUTH)와 서울 API가 JSON으로 돌려준
+// 오류 코드(INFO-200 미제공 포함)는 확정 응답이라 재시도하지 않는다.
 const SEOUL_SUBWAY_TIMEOUT_MS = 20000;
+const SEOUL_PROXY_TIMEOUT_MS = 15000;
+async function fetchSeoulSubwayJson(url) {
+  const attempts = [
+    { url, viaProxy: false, timeoutMs: SEOUL_SUBWAY_TIMEOUT_MS },
+    { url: `https://corsproxy.io/?url=${encodeURIComponent(url)}`,
+      viaProxy: true, timeoutMs: SEOUL_PROXY_TIMEOUT_MS },
+    { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+      viaProxy: true, timeoutMs: SEOUL_PROXY_TIMEOUT_MS },
+  ];
+  let lastError = null;
+  for (const attempt of attempts) {
+    try {
+      const json = await fetchJson(attempt.url, attempt.timeoutMs, "서울 지하철 실시간 도착정보");
+      return { json, viaProxy: attempt.viaProxy };
+    } catch (e) {
+      const retryable = e instanceof ApiError &&
+        (e.code === "TIMEOUT" || e.code === "NETWORK" || e.code === "PARSE");
+      if (!retryable) throw e;
+      lastError = e;
+    }
+  }
+  throw new ApiError(
+    `서울 지하철 실시간 도착정보 연결 실패 (직접·프록시 모두 응답 없음: ${lastError?.message || "네트워크 오류"})`,
+    lastError?.code || "NETWORK");
+}
 export async function subwayArrivals(seoulKey, stationName = "정부과천청사") {
   if (!seoulKey) throw new ApiError("서울 열린데이터광장 인증키가 필요합니다. 설정에서 입력하세요.", "NO_SEOUL_KEY");
   const url = `https://swopenapi.seoul.go.kr/api/subway/${encodeURIComponent(seoulKey.trim())}` +
     `/json/realtimeStationArrival/0/30/${encodeURIComponent(stationName)}`;
-  let j;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      j = await fetchJson(url, SEOUL_SUBWAY_TIMEOUT_MS, "서울 지하철 실시간 도착정보");
-      break;
-    } catch (e) {
-      const retryable = e instanceof ApiError && (e.code === "TIMEOUT" || e.code === "NETWORK");
-      if (!retryable || attempt >= 1) throw e;
-    }
-  }
+  const { json: j, viaProxy } = await fetchSeoulSubwayJson(url);
   const code = j?.errorMessage?.code || j?.code;
   const message = j?.errorMessage?.message || j?.message || "";
   if (code === "INFO-200") {
@@ -541,7 +560,7 @@ export async function subwayArrivals(seoulKey, stationName = "정부과천청사
   }
   const list = (j?.realtimeArrivalList || []).filter(a => String(a.subwayId) === "1004");
   return {
-    source: "서울 열린데이터광장 지하철 실시간 도착정보",
+    source: `서울 열린데이터광장 지하철 실시간 도착정보${viaProxy ? " (CORS 프록시 경유)" : ""}`,
     items: list.map(a => ({
       updnLine: a.updnLine || "",           // 상행(불암산 방면) / 하행(오이도 방면)
       trainLineNm: a.trainLineNm || "",     // 예: 불암산행 - 과천방면
