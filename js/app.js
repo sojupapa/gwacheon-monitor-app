@@ -655,7 +655,7 @@ function speakBriefing() {
 }
 
 // ---------- 새로고침 정책 ----------
-async function refreshAll(manual = false) {
+async function doRefresh(manual = false) {
   $("#keyBanner").classList.toggle("hidden", !!effectiveKey());
   watchItems = [];
   await Promise.allSettled([renderHero(), renderStops(), renderWeather(), renderKr(), renderUs(), renderTrain()]);
@@ -671,11 +671,29 @@ async function refreshAll(manual = false) {
   tickClock();
   if (manual) toast("새로고침 완료");
 }
+let refreshInFlight = null, refreshPending = false;
+function refreshAll(manual = false, force = false) {
+  if (refreshInFlight) { refreshPending ||= force; return refreshInFlight; }
+  clearTimeout(timer);
+  $("#refreshBtn").classList.add("busy");
+  refreshInFlight = doRefresh(manual)
+    .catch(e => { console.error(e); scheduleNext(); })
+    .finally(() => {
+      refreshInFlight = null;
+      $("#refreshBtn").classList.remove("busy");
+      if (refreshPending) { refreshPending = false; refreshAll(); }
+    });
+  return refreshInFlight;
+}
 function scheduleNext() {
   clearTimeout(timer);
   const sec = isCommuteTime(state) ? state.refreshCommuteSec : state.refreshNormalSec;
   nextRefreshAt = new Date(Date.now() + sec * 1000);
-  timer = setTimeout(() => refreshAll(), sec * 1000);
+  timer = setTimeout(() => {
+    // 숨은 탭은 호출 중지(한도 절약). 단 출근시간 음성 알림은 유지.
+    if (document.hidden && !(state.voiceEnabled && isCommuteTime(state))) return scheduleNext();
+    refreshAll();
+  }, sec * 1000);
 }
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && lastRefreshAt && Date.now() - lastRefreshAt > 60000) refreshAll();
@@ -841,14 +859,14 @@ $("#settingsSave").addEventListener("click", () => {
   save(state);
   closeModal("settingsModal");
   toast("설정 저장됨");
-  refreshAll();
+  refreshAll(false, true);
 });
 $("#settingsReset").addEventListener("click", () => {
   if (!confirm("모든 설정과 추가한 정류장을 기본값으로 되돌릴까요?")) return;
   state = reset();
   fillSettings();
   closeModal("settingsModal");
-  refreshAll();
+  refreshAll(false, true);
 });
 
 // ---------- 상단 버튼 ----------
@@ -863,16 +881,24 @@ $("#fullscreenBtn").addEventListener("click", () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.().catch(() => toast("전체화면을 사용할 수 없습니다"));
 });
-$("#wakeBtn").addEventListener("click", async e => {
+const wakeBtn = $("#wakeBtn");
+let wantWake = false;
+async function acquireWake() {
+  const lock = await navigator.wakeLock.request("screen");
+  wakeLock = lock;
+  wakeBtn.classList.add("on");
+  lock.addEventListener("release", () => {
+    if (wakeLock === lock) { wakeLock = null; wakeBtn.classList.remove("on"); }
+  });
+}
+wakeBtn.addEventListener("click", async () => {
   try {
-    if (wakeLock) { await wakeLock.release(); wakeLock = null; e.currentTarget.classList.remove("on"); toast("화면유지 해제"); }
-    else {
-      wakeLock = await navigator.wakeLock.request("screen");
-      e.currentTarget.classList.add("on");
-      toast("화면 꺼짐 방지 켜짐 (항시 모니터링용)");
-      wakeLock.addEventListener("release", () => e.currentTarget.classList.remove("on"));
-    }
-  } catch { toast("이 기기/브라우저는 화면유지를 지원하지 않습니다"); }
+    if (wantWake) { wantWake = false; await wakeLock?.release(); toast("화면유지 해제"); }
+    else { await acquireWake(); wantWake = true; toast("화면 꺼짐 방지 켜짐 (항시 모니터링용)"); }
+  } catch { wantWake = false; toast("이 기기/브라우저는 화면유지를 지원하지 않습니다"); }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && wantWake && !wakeLock) acquireWake().catch(() => {});
 });
 
 // ---------- 시작 ----------

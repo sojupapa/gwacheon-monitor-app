@@ -511,20 +511,26 @@ export async function busLocations(key, routeId) {
 // 네트워크/시간초과/비JSON(PARSE, 프록시의 HTML 오류 페이지 포함)일 때만
 // 다음 소스로 넘어가고, 인증 오류(AUTH)와 서울 API가 JSON으로 돌려준
 // 오류 코드(INFO-200 미제공 포함)는 확정 응답이라 재시도하지 않는다.
-const SEOUL_SUBWAY_TIMEOUT_MS = 20000;
-const SEOUL_PROXY_TIMEOUT_MS = 15000;
+const SEOUL_SUBWAY_TIMEOUT_MS = 6000;
+const SEOUL_PROXY_TIMEOUT_MS = 10000;
 async function fetchSeoulSubwayJson(url) {
+  // swopenapi 공식 예제는 http:// 주소다. 프록시에는 http 주소를 넘겨
+  // 프록시가 서버측에서 호출하게 한다 (Claude 진단 2026-12-29).
+  const plain = url.replace(/^https:/, "http:");
   const attempts = [
     { url, viaProxy: false, timeoutMs: SEOUL_SUBWAY_TIMEOUT_MS },
-    { url: `https://corsproxy.io/?url=${encodeURIComponent(url)}`,
+    { url: `https://corsproxy.io/?url=${encodeURIComponent(plain)}`,
       viaProxy: true, timeoutMs: SEOUL_PROXY_TIMEOUT_MS },
-    { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+    { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(plain)}`,
       viaProxy: true, timeoutMs: SEOUL_PROXY_TIMEOUT_MS },
   ];
   let lastError = null;
   for (const attempt of attempts) {
     try {
       const json = await fetchJson(attempt.url, attempt.timeoutMs, "서울 지하철 실시간 도착정보");
+      // 프록시 자체 오류 JSON을 "열차 없음"으로 오인하지 않게 형식 확인
+      if (!json?.realtimeArrivalList && !json?.errorMessage && !json?.code)
+        throw new ApiError("예상하지 못한 응답 형식", "PARSE");
       return { json, viaProxy: attempt.viaProxy };
     } catch (e) {
       const retryable = e instanceof ApiError &&
