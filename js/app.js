@@ -2,7 +2,7 @@ import * as api from "./api.js";
 import { load, save, reset, isCommuteTime } from "./store.js";
 import { speak, testVoice, stopSpeaking, speechSupported, ArrivalAnnouncer } from "./voice.js";
 import { startWeatherFx, snapshotPositions, flipAnimate, animateMarker } from "./fx.js";
-import { DEFAULT_DATA_GO_KR_KEY } from "./config.js";
+import { DEFAULT_DATA_GO_KR_KEY, DEFAULT_SEOUL_KEY } from "./config.js";
 import { buildBriefing } from "./briefing.js";
 
 let state = load();
@@ -21,6 +21,7 @@ let watchItems = [];             // 음성 워칭 후보 (갱신마다 수집)
 const announcer = new ArrivalAnnouncer();
 // 설정 입력 키가 우선, 없으면 공개 배포용 기본 키(config.js) 사용
 const effectiveKey = () => (state.apiKey || "").trim() || (DEFAULT_DATA_GO_KR_KEY || "").trim();
+const effectiveSeoulKey = () => (state.seoulKey || "").trim() || (DEFAULT_SEOUL_KEY || "").trim();
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -523,7 +524,7 @@ async function renderTrain() {
   const body = $("#trainBody");
   const northbound = LINE4_WINDOW;                    // 불암산 방면(서울)
   const southbound = [...LINE4_WINDOW].reverse();     // 오이도 방면
-  if (!state.seoulKey) {
+  if (!effectiveSeoulKey()) {
     latest.train = null;
     latest.trainState = "no-key";
     body.innerHTML = `
@@ -534,7 +535,7 @@ async function renderTrain() {
     return;
   }
   try {
-    const { items, source } = await api.subwayArrivals(state.seoulKey);
+    const { items, source } = await api.subwayArrivals(effectiveSeoulKey());
     $("#trainSource").textContent = source;
     const up = items.filter(a => a.updnLine.includes("상행"));
     const down = items.filter(a => a.updnLine.includes("하행"));
