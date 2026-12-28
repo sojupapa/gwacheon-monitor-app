@@ -3,3 +3,4 @@
 // 주의: 여기에 실제 키를 넣으면 공개 저장소/배포 페이지에서 누구나 볼 수 있다.
 export const DEFAULT_DATA_GO_KR_KEY = "62d8d708af8f35ac8e18dd7a4cac5f94004f0c34f641556dd91937821d058b56";
 ;
+export const DEFAULT_SEOUL_KEY = "";
