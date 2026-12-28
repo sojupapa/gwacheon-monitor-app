@@ -3,16 +3,28 @@
 
 const GBIS = "https://apis.data.go.kr/6410000";
 const KMA = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0";
-const FSC_STOCK = "https://apis.data.go.kr/1160100/service/GetStockSecuritiesInfoService";
-const FSC_INDEX = "https://apis.data.go.kr/1160100/service/GetMarketIndexInfoService";
+// 금융위 시세 API는 구 /service/... 주소가 폐기돼 400(NO_OPENAPI_SERVICE_ERROR)이 난다.
+// 현행 주소는 _V3 (2026-12-29 무키 호출로 확인: 구 주소 400, V3 401 SERVICE_KEY_IS_NULL).
+const FSC_STOCK = "https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V3";
+const FSC_INDEX = "https://apis.data.go.kr/1160100/GetMarketIndexInfoService_V3";
 
 export class ApiError extends Error {
   constructor(message, code) { super(message); this.code = code; }
 }
 
-async function fetchJson(url, timeoutMs = 12000) {
+// 공공데이터포털 공통 인증 오류 안내. 403은 대개 (1) 해당 API 활용신청 미승인
+// (API마다 따로 신청해야 함) 또는 (2) 승인 직후 권한 반영 지연이다.
+// 포털/기관 안내 기준 반영까지 최대 약 1시간 걸릴 수 있다.
+export function authGuidance(status) {
+  return status === 403
+    ? "해당 API의 활용신청이 승인됐는지 확인하세요(API마다 따로 신청). 승인 직후라면 키 반영까지 최대 1시간 걸릴 수 있습니다."
+    : "활용신청 승인과 인증키(디코딩 키)를 확인하세요.";
+}
+
+async function fetchJson(url, timeoutMs = 12000, label = "") {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  const prefix = label ? `${label}: ` : "";
   try {
     const res = await fetch(url, { signal: ctrl.signal });
     const text = await res.text();
@@ -20,10 +32,23 @@ async function fetchJson(url, timeoutMs = 12000) {
     try { json = JSON.parse(text); }
     catch {
       const authMsg = text.match(/<returnAuthMsg>([^<]+)<\/returnAuthMsg>/)?.[1];
-      if (authMsg) throw new ApiError(`인증 오류: ${authMsg} — 활용신청/키를 확인하세요`, "AUTH");
-      throw new ApiError(`응답을 해석할 수 없습니다 (HTTP ${res.status})`, "PARSE");
+      if (authMsg) throw new ApiError(
+        `${prefix}인증 오류(HTTP ${res.status}): ${authMsg} — ${authGuidance(res.status)}`, "AUTH");
+      throw new ApiError(`${prefix}응답을 해석할 수 없습니다 (HTTP ${res.status})`, "PARSE");
     }
-    if (!res.ok) throw new ApiError(`HTTP ${res.status} 오류`, "HTTP");
+    // 포털 게이트웨이 오류는 JSON 본문(OpenAPI_ServiceResponse)에 사유가 들어 있다.
+    // 상태코드만 보여주면 원인을 알 수 없으므로 사유를 그대로 드러낸다.
+    const cmm = json?.OpenAPI_ServiceResponse?.cmmMsgHeader;
+    if (cmm?.errMsg || cmm?.returnAuthMsg) {
+      const reason = [cmm.errMsg, cmm.returnAuthMsg].filter(Boolean).join(" · ");
+      const isAuth = res.status === 401 || res.status === 403;
+      throw new ApiError(
+        `${prefix}HTTP ${res.status} ${reason}${isAuth ? ` — ${authGuidance(res.status)}` : ""}`,
+        isAuth ? "AUTH" : "HTTP");
+    }
+    if (!res.ok) throw new ApiError(
+      `${prefix}HTTP ${res.status} 오류${res.status === 403 ? ` — ${authGuidance(403)}` : ""}`,
+      res.status === 403 ? "AUTH" : "HTTP");
     return json;
   } catch (e) {
     if (e.name === "AbortError") throw new ApiError("응답 시간 초과", "TIMEOUT");
@@ -57,13 +82,16 @@ function gbisItems(json) {
   const single = Object.values(body).find(v => v && typeof v === "object");
   return single ? [single] : [];
 }
-const gbis = (path, key, params) =>
-  fetchJson(`${GBIS}${path}?serviceKey=${encKey(key)}&format=json&${new URLSearchParams(params)}`);
+// label: 어느 경기도 API에서 막혔는지 화면에 드러내기 위함.
+// 활용신청은 API마다 따로라, 도착정보가 승인돼도 정류소/노선 조회가 미승인이면 그 호출만 403이 난다.
+const gbis = (path, key, params, label) =>
+  fetchJson(`${GBIS}${path}?serviceKey=${encKey(key)}&format=json&${new URLSearchParams(params)}`,
+    12000, label);
 
 // 정류장명/번호 검색 → [{stationId, stationName, mobileNo, regionName, x, y}]
 export async function searchStations(key, keyword) {
   requireKey(key);
-  const json = await gbis("/busstationservice/v2/getBusStationListv2", key, { keyword });
+  const json = await gbis("/busstationservice/v2/getBusStationListv2", key, { keyword }, "경기도 버스정류소 조회");
   return gbisItems(json).map(s => ({
     stationId: String(s.stationId), stationName: s.stationName,
     mobileNo: String(s.mobileNo ?? "").trim(), regionName: s.regionName || "",
@@ -74,7 +102,7 @@ export async function searchStations(key, keyword) {
 // 좌표 주변 정류장 (지도 추가용)
 export async function stationsAround(key, x, y) {
   requireKey(key);
-  const json = await gbis("/busstationservice/v2/getBusStationAroundListv2", key, { x, y });
+  const json = await gbis("/busstationservice/v2/getBusStationAroundListv2", key, { x, y }, "경기도 버스정류소 조회");
   return gbisItems(json).map(s => ({
     stationId: String(s.stationId), stationName: s.stationName,
     mobileNo: String(s.mobileNo ?? "").trim(), regionName: s.regionName || "",
@@ -85,7 +113,7 @@ export async function stationsAround(key, x, y) {
 // 버스번호 검색 → [{routeId, routeName, routeTypeName, regionName, startStationName, endStationName}]
 export async function searchRoutes(key, keyword) {
   requireKey(key);
-  const json = await gbis("/busrouteservice/v2/getBusRouteListv2", key, { keyword });
+  const json = await gbis("/busrouteservice/v2/getBusRouteListv2", key, { keyword }, "경기도 버스노선 조회");
   return gbisItems(json).map(r => ({
     routeId: String(r.routeId), routeName: String(r.routeName),
     routeTypeName: r.routeTypeName || "", regionName: r.regionName || "",
@@ -96,7 +124,7 @@ export async function searchRoutes(key, keyword) {
 // 정류장 전체 노선 도착정보
 export async function stationArrivals(key, stationId) {
   requireKey(key);
-  const json = await gbis("/busarrivalservice/v2/getBusArrivalListv2", key, { stationId });
+  const json = await gbis("/busarrivalservice/v2/getBusArrivalListv2", key, { stationId }, "경기도 버스도착정보 조회");
   const queryTime = json?.response?.msgHeader?.queryTime || null;
   const items = gbisItems(json).map(a => ({
     routeId: String(a.routeId), routeName: String(a.routeName),
@@ -118,7 +146,7 @@ const routeStationsCache = new Map();
 export async function routeStations(key, routeId) {
   if (routeStationsCache.has(routeId)) return routeStationsCache.get(routeId);
   requireKey(key);
-  const json = await gbis("/busrouteservice/v2/getBusRouteStationListv2", key, { routeId });
+  const json = await gbis("/busrouteservice/v2/getBusRouteStationListv2", key, { routeId }, "경기도 버스노선 조회");
   const items = gbisItems(json).map(s => ({
     stationSeq: Number(s.stationSeq), stationId: String(s.stationId),
     stationName: s.stationName, mobileNo: String(s.mobileNo ?? "").trim(),
@@ -289,20 +317,38 @@ function fscItems(json) {
   const item = json?.response?.body?.items?.item;
   return Array.isArray(item) ? item : item ? [item] : [];
 }
+// 금융위 데이터는 기준일 다음 영업일 13시 이후 개방이라 오늘/휴장일 basDt로는 비어 있다.
+// 최근 10일 범위를 한 번에 받아 가장 최근 기준일 행을 고른다(최근 영업일 폴백).
+// beginBasDt는 이상, endBasDt는 미만이라 종료일은 내일로 잡는다.
+export function recentBasDtRange(now = new Date()) {
+  const begin = new Date(now); begin.setDate(begin.getDate() - 10);
+  const end = new Date(now); end.setDate(end.getDate() + 1);
+  return { beginBasDt: ymd(begin), endBasDt: ymd(end) };
+}
+const latestByBasDt = items =>
+  items.reduce((best, it) => (!best || String(it.basDt) > String(best.basDt) ? it : best), null);
+
 export async function krMarket(key, stockCodes) {
   requireKey(key);
   const out = { source: "금융위원회 공공데이터 (일별 종가 기준, 실시간 아님)", indices: [], stocks: [] };
+  const { beginBasDt, endBasDt } = recentBasDtRange();
+  const range = `beginBasDt=${beginBasDt}&endBasDt=${endBasDt}`;
   for (const idxNm of ["코스피", "코스닥"]) {
-    const j = await fetchJson(`${FSC_INDEX}/getStockMarketIndex?serviceKey=${encKey(key)}&resultType=json&numOfRows=1&pageNo=1&idxNm=${encodeURIComponent(idxNm)}`);
-    const it = fscItems(j)[0];
+    const j = await fetchJson(
+      `${FSC_INDEX}/getStockMarketIndex_V3?serviceKey=${encKey(key)}&resultType=json&numOfRows=30&pageNo=1&${range}&idxNm=${encodeURIComponent(idxNm)}`,
+      12000, "금융위원회 지수시세정보");
+    const it = latestByBasDt(fscItems(j));
     if (it) out.indices.push({
       name: idxNm, date: it.basDt, close: numOrNull(it.clpr),
       change: numOrNull(it.vs), changeRate: numOrNull(it.fltRt),
     });
   }
   for (const code of stockCodes) {
-    const j = await fetchJson(`${FSC_STOCK}/getStockPriceInfo?serviceKey=${encKey(key)}&resultType=json&numOfRows=1&pageNo=1&likeSrtnCd=${encodeURIComponent(code)}`);
-    const it = fscItems(j).find(x => String(x.srtnCd) === code);
+    // V3부터 srtnCd 정확일치 파라미터 제공 (구 likeSrtnCd 부분일치 대체)
+    const j = await fetchJson(
+      `${FSC_STOCK}/getStockPriceInfo_V3?serviceKey=${encKey(key)}&resultType=json&numOfRows=30&pageNo=1&${range}&srtnCd=${encodeURIComponent(code)}`,
+      12000, "금융위원회 주식시세정보");
+    const it = latestByBasDt(fscItems(j).filter(x => String(x.srtnCd) === code));
     if (it) out.stocks.push({
       name: it.itmsNm, code, date: it.basDt, close: numOrNull(it.clpr),
       change: numOrNull(it.vs), changeRate: numOrNull(it.fltRt),
@@ -347,7 +393,7 @@ export async function usMarket() {
 // ---------- 경기도 버스 위치 (노선 위 차량들) ----------
 export async function busLocations(key, routeId) {
   requireKey(key);
-  const json = await gbis("/buslocationservice/v2/getBusLocationListv2", key, { routeId });
+  const json = await gbis("/buslocationservice/v2/getBusLocationListv2", key, { routeId }, "경기도 버스위치정보 조회");
   return gbisItems(json).map(b => ({
     stationId: String(b.stationId), stationSeq: numOrNull(b.stationSeq),
     plateNo: b.plateNo || "", remainSeatCnt: numOrNull(b.remainSeatCnt),
@@ -477,7 +523,8 @@ export async function preciseBusLocation(key, { routeName, plateNo } = {}) {
     let items;
     try {
       const json = await fetchJson(
-        `${PRECISE_BUS}?serviceKey=${encKey(key)}&pageNo=1&numOfRows=1000&type=JSON&stdgCd=${stdgCd}`);
+        `${PRECISE_BUS}?serviceKey=${encKey(key)}&pageNo=1&numOfRows=1000&type=JSON&stdgCd=${stdgCd}`,
+        12000, "초정밀버스 위치정보");
       items = preciseItems(json).map(parsePreciseBusItem).filter(Boolean);
     } catch (e) {
       lastError = e;

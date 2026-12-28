@@ -56,8 +56,8 @@
 - 키 없을 때/실패 시 Open-Meteo 폴백, 화면에 폴백 명시
 
 ### 금융위원회 (1160100)
-- 지수: GetMarketIndexInfoService/getStockMarketIndex (코스피/코스닥)
-- 종목: GetStockSecuritiesInfoService/getStockPriceInfo (관심 종목 코드 설정)
+- 지수: GetMarketIndexInfoService_V3/getStockMarketIndex_V3 (코스피/코스닥)
+- 종목: GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3 (관심 종목 코드 설정)
 - 일별 종가 기준임을 화면에 명시. 실시간 대안: 한국투자증권 Open API 등 (서버 프록시 권장)
 
 ### 미국시장
