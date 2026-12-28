@@ -46,9 +46,16 @@ async function fetchJson(url, timeoutMs = 12000, label = "") {
         `${prefix}HTTP ${res.status} ${reason}${isAuth ? ` — ${authGuidance(res.status)}` : ""}`,
         isAuth ? "AUTH" : "HTTP");
     }
-    if (!res.ok) throw new ApiError(
-      `${prefix}HTTP ${res.status} 오류${res.status === 403 ? ` — ${authGuidance(403)}` : ""}`,
-      res.status === 403 ? "AUTH" : "HTTP");
+    if (!res.ok) {
+      const hdr = json?.response?.header;
+      const detail = hdr?.resultMsg ? ` ${hdr.resultMsg} (코드 ${hdr.resultCode})`
+        : text && text.length < 300 ? ` ${text.replace(/\s+/g, " ").trim()}` : "";
+      const e = new ApiError(
+        `${prefix}HTTP ${res.status} 오류${detail}${res.status === 403 ? ` — ${authGuidance(403)}` : ""}`,
+        res.status === 403 ? "AUTH" : "HTTP");
+      e.status = res.status;
+      throw e;
+    }
     return json;
   } catch (e) {
     if (e.name === "AbortError") throw new ApiError("응답 시간 초과", "TIMEOUT");
@@ -328,15 +335,26 @@ export function recentBasDtRange(now = new Date()) {
 const latestByBasDt = items =>
   items.reduce((best, it) => (!best || String(it.basDt) > String(best.basDt) ? it : best), null);
 
+// V3가 400을 내면 유지 중인 V2 주소로 한 번 더 시도한다(기존 URL 90일 유지 공지).
+async function fscFetch(v3Url, v2Url, label) {
+  try { return await fetchJson(v3Url, 12000, label); }
+  catch (e) {
+    if (e.status !== 400) throw e;
+    return fetchJson(v2Url, 12000, label);
+  }
+}
+
 export async function krMarket(key, stockCodes) {
   requireKey(key);
   const out = { source: "금융위원회 공공데이터 (일별 종가 기준, 실시간 아님)", indices: [], stocks: [] };
   const { beginBasDt, endBasDt } = recentBasDtRange();
   const range = `beginBasDt=${beginBasDt}&endBasDt=${endBasDt}`;
   for (const idxNm of ["코스피", "코스닥"]) {
-    const j = await fetchJson(
-      `${FSC_INDEX}/getStockMarketIndex_V3?serviceKey=${encKey(key)}&resultType=json&numOfRows=30&pageNo=1&${range}&idxNm=${encodeURIComponent(idxNm)}`,
-      12000, "금융위원회 지수시세정보");
+    const q = `serviceKey=${encKey(key)}&resultType=json&numOfRows=30&pageNo=1&${range}&idxNm=${encodeURIComponent(idxNm)}`;
+    const j = await fscFetch(
+      `${FSC_INDEX}/getStockMarketIndex_V3?${q}`,
+      `https://apis.data.go.kr/1160100/GetMarketIndexInfoService_V2/getStockMarketIndex_V2?${q}`,
+      "금융위원회 지수시세정보");
     const it = latestByBasDt(fscItems(j));
     if (it) out.indices.push({
       name: idxNm, date: it.basDt, close: numOrNull(it.clpr),
@@ -345,9 +363,10 @@ export async function krMarket(key, stockCodes) {
   }
   for (const code of stockCodes) {
     // V3부터 srtnCd 정확일치 파라미터 제공 (구 likeSrtnCd 부분일치 대체)
-    const j = await fetchJson(
+    const j = await fscFetch(
       `${FSC_STOCK}/getStockPriceInfo_V3?serviceKey=${encKey(key)}&resultType=json&numOfRows=30&pageNo=1&${range}&srtnCd=${encodeURIComponent(code)}`,
-      12000, "금융위원회 주식시세정보");
+      `https://apis.data.go.kr/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2?serviceKey=${encKey(key)}&resultType=json&numOfRows=30&pageNo=1&${range}&likeSrtnCd=${encodeURIComponent(code)}`,
+      "금융위원회 주식시세정보");
     const it = latestByBasDt(fscItems(j).filter(x => String(x.srtnCd) === code));
     if (it) out.stocks.push({
       name: it.itmsNm, code, date: it.basDt, close: numOrNull(it.clpr),

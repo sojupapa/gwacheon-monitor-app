@@ -419,8 +419,10 @@ async function renderKr() {
       <div class="mkt-chg">${chgHtml(r.change, r.changeRate)}</div></div></div>`).join("") +
       `<p class="small-note">${esc(m.source)}. 장중 실시간 가격이 아닙니다.</p>`;
   } catch (e) {
-    body.innerHTML = `<p class="error">국내 시장 정보를 불러오지 못했습니다: ${esc(e.message)}</p>
-      <p class="small-note">공공데이터포털에서 “금융위원회 주식시세정보/지수시세정보” 활용신청이 되어 있어야 합니다.</p>`;
+    body.innerHTML = `<p class="error">국내 시장 정보를 불러오지 못했습니다: ${esc(e.message)}</p>` +
+      (e.code === "AUTH"
+        ? `<p class="small-note">공공데이터포털에서 “금융위원회 주식시세정보/지수시세정보” 활용신청이 되어 있어야 합니다.</p>`
+        : "");
   }
 }
 
