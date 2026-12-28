@@ -567,11 +567,14 @@ async function renderTrain() {
     }));
   } catch (e) {
     latest.train = null;
-    latest.trainState = "error";
+    // INFO-200(미제공 역)은 일시적 실패가 아니므로 상태와 문구를 구분한다.
+    const unsupported = e.code === "SEOUL_NO_DATA";
+    latest.trainState = unsupported ? "unsupported" : "error";
+    $("#trainSource").textContent = "서울 열린데이터광장 지하철 실시간 도착정보";
     body.innerHTML = `
       ${trainTrackHtml("up", "불암산 방면 · 서울 방향", "인덕원 → 정부과천청사 → 과천 → 대공원", northbound, [])}
       ${trainTrackHtml("down", "오이도 방면", "과천 → 정부과천청사 → 인덕원 → 평촌", southbound, [])}
-      <p class="error">열차 정보를 불러오지 못했습니다: ${esc(e.message)}</p>`;
+      <p class="error">${unsupported ? esc(e.message) : `열차 정보를 불러오지 못했습니다: ${esc(e.message)}`}</p>`;
   }
 }
 

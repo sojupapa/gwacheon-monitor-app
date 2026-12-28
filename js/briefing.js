@@ -58,7 +58,7 @@ function windowSentence(label, win) {
 }
 
 // latest: { hero, train, trainState, weather } (app.js 캐시 형태)
-// trainState: 'ok' | 'no-key' | 'error' | undefined
+// trainState: 'ok' | 'no-key' | 'unsupported' | 'error' | undefined
 export function buildBriefing(latest, now = new Date()) {
   const parts = [];
   parts.push(`현재 ${now.getHours()}시 ${now.getMinutes()}분입니다.`);
@@ -84,6 +84,8 @@ export function buildBriefing(latest, now = new Date()) {
     parts.push("4호선 서울 방향 실시간 도착정보는 서울 인증키가 없어 확인할 수 없습니다.");
   } else if (latest.trainState === "ok") {
     parts.push("4호선 서울 방향 도착 예정 열차가 없습니다.");
+  } else if (latest.trainState === "unsupported") {
+    parts.push("4호선 정부과천청사역은 서울 실시간 도착정보 미제공 역이라 도착시간을 확인할 수 없습니다.");
   } else if (latest.trainState === "error") {
     parts.push("4호선 서울 방향 열차 정보를 불러오지 못했습니다.");
   }

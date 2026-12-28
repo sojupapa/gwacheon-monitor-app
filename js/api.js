@@ -503,14 +503,41 @@ export async function busLocations(key, routeId) {
 
 // ---------- 서울 지하철 실시간 도착 (정부과천청사역 4호선) ----------
 // 서울 열린데이터광장 realtimeStationArrival. 별도 인증키 필요.
+// 주의: 데이터셋 안내상 "서울시 이외의 역구간은 미제공"이라, 과천 소재
+// 정부과천청사역은 INFO-200(해당하는 데이터가 없습니다)이 돌아올 수 있다.
+// 그 경우 가짜 도착시간을 만들지 않고 미제공 사실과 시간표 대안을 안내한다.
+// swopenapi 응답이 느릴 때가 있어 타임아웃을 기본(12초)보다 길게 잡고,
+// 시간 초과/네트워크 실패에 한해 1회만 재시도한다(인증·미제공 오류는 재시도 무의미).
+const SEOUL_SUBWAY_TIMEOUT_MS = 20000;
 export async function subwayArrivals(seoulKey, stationName = "정부과천청사") {
   if (!seoulKey) throw new ApiError("서울 열린데이터광장 인증키가 필요합니다. 설정에서 입력하세요.", "NO_SEOUL_KEY");
   const url = `https://swopenapi.seoul.go.kr/api/subway/${encodeURIComponent(seoulKey.trim())}` +
     `/json/realtimeStationArrival/0/30/${encodeURIComponent(stationName)}`;
-  const j = await fetchJson(url);
+  let j;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      j = await fetchJson(url, SEOUL_SUBWAY_TIMEOUT_MS, "서울 지하철 실시간 도착정보");
+      break;
+    } catch (e) {
+      const retryable = e instanceof ApiError && (e.code === "TIMEOUT" || e.code === "NETWORK");
+      if (!retryable || attempt >= 1) throw e;
+    }
+  }
   const code = j?.errorMessage?.code || j?.code;
+  const message = j?.errorMessage?.message || j?.message || "";
+  if (code === "INFO-200") {
+    const e = new ApiError(
+      `${stationName}역은 서울 열린데이터광장 실시간 도착정보 미제공 역입니다 ` +
+      `(서울시 이외 역구간 미제공 · 응답 INFO-200: ${message || "해당하는 데이터가 없습니다"}). ` +
+      `실시간 도착시간 대신 시간표 기반 '다음 열차 예정(시간표)' 표시로 대체할 수 있습니다.`,
+      "SEOUL_NO_DATA");
+    e.seoulCode = code;
+    throw e;
+  }
   if (code && code !== "INFO-000") {
-    throw new ApiError(`서울 지하철 API: ${j.errorMessage?.message || j.message || code}`, "SEOUL");
+    const e = new ApiError(`서울 지하철 API 오류 ${code}${message ? `: ${message}` : ""}`, "SEOUL");
+    e.seoulCode = code;
+    throw e;
   }
   const list = (j?.realtimeArrivalList || []).filter(a => String(a.subwayId) === "1004");
   return {
