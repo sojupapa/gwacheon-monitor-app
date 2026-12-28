@@ -122,9 +122,21 @@ async function renderHero() {
         if (mine) busStation = seq.find(x => x.stationSeq === mine.stationSeq) || busStation;
       } catch { /* 위치 API 실패 시 도착정보 기준 위치 사용 */ }
       if (busStation && Number.isFinite(busStation.x) && Number.isFinite(busStation.y)) {
-        latest.heroBus = { lat: busStation.y, lng: busStation.x,
+        latest.heroBus = { lat: busStation.y, lng: busStation.x, gps: false,
           label: `${a.routeName}번 ${a.plateNo1 || ""} · ${busStation.stationName} 부근` };
       } else latest.heroBus = null;
+      // 초정밀버스 실제 GPS가 있으면 정류장 좌표 근사를 실제 좌표로 교체
+      try {
+        const gps = await api.preciseBusLocation(state.apiKey,
+          { routeName: a.routeName, plateNo: a.plateNo1 });
+        if (gps) {
+          latest.heroBus = { lat: gps.lat, lng: gps.lng, gps: true,
+            heading: gps.heading, speed: gps.speed,
+            label: `${a.routeName}번 ${gps.plateNo || a.plateNo1 || ""} · 실제 GPS` +
+              `${gps.speed != null ? ` · ${Math.round(gps.speed)}km/h` : ""}` +
+              `${gps.collectedAt ? ` · 수집 ${gps.collectedAt}` : ""}` };
+        }
+      } catch { /* 초정밀버스 실패/미제공 시 정류장 좌표 폴백 유지 */ }
       // 애니메이션 트랙: 내 정류장 앞 최대 7개 + 내 정류장
       if (a.locationNo1 != null) {
         const from = Math.max(1, a.staOrder - 7);
@@ -157,7 +169,7 @@ async function renderHero() {
           <div class="eta-sub">${etaClock(a.predictTime1)} 도착 예정
             ${a.locationNo1 != null ? `· ${a.locationNo1}정거장 전${locName1 ? ` (${esc(locName1)} 부근)` : ""}` : ""}
             ${seatBadge(a.remainSeatCnt1)} ${crowdedText(a.crowded1) ? `· 차내 ${crowdedText(a.crowded1)}` : ""}
-            ${a.plateNo1 ? `<br>차량 ${esc(a.plateNo1)}` : ""}</div>
+            ${a.plateNo1 ? `<br>차량 ${esc(a.plateNo1)}` : ""}${latest.heroBus?.gps ? ` · <span class="seat ok">실제 GPS</span>${latest.heroBus.speed != null ? ` ${Math.round(latest.heroBus.speed)}km/h` : ""}` : ""}</div>
         </div>
         <div class="eta-box next">
           <div class="label">다음 버스</div>
@@ -530,8 +542,12 @@ function updateLiveMap() {
     }
   }
   if (latest.heroBus) {
-    wanted.set("heroBus", { latlng: [latest.heroBus.lat, latest.heroBus.lng], html: "🚌", cls: "bus",
-      popup: `<b>${esc(latest.heroBus.label)}</b>` });
+    const hb = latest.heroBus;
+    const arrow = hb.gps && hb.heading != null
+      ? `<span class="bus-dir" style="transform:translate(-50%,-50%) rotate(${hb.heading}deg)">➤</span>` : "";
+    wanted.set("heroBus", { latlng: [hb.lat, hb.lng], html: `🚌${arrow}`, cls: "bus",
+      popup: `<b>${esc(hb.label)}</b><br>${hb.gps
+        ? "초정밀버스 실시간 GPS 좌표" : "노선 위 정류장 좌표 기준 (GPS 미수신)"}` });
   }
   for (const [id, m] of [...liveMarkers]) {
     if (!wanted.has(id)) { m.remove(); liveMarkers.delete(id); }
@@ -540,6 +556,7 @@ function updateLiveMap() {
     const existing = liveMarkers.get(id);
     if (existing) {
       animateMarker(existing, w.latlng);
+      existing.setIcon(divIcon(w.html, w.cls)); // 방향각 화살표 갱신
       existing.setPopupContent(w.popup);
     } else {
       const mk = L.marker(w.latlng, { icon: divIcon(w.html, w.cls) }).addTo(liveMap).bindPopup(w.popup);
@@ -547,7 +564,8 @@ function updateLiveMap() {
     }
   }
   const busNote = latest.heroBus
-    ? `대표 버스 마커: ${latest.heroBus.label} (노선 위 정류장 좌표 기준, 갱신 시 이동)`
+    ? `대표 버스 마커: ${latest.heroBus.label} (${latest.heroBus.gps
+        ? "초정밀버스 실제 GPS 좌표, 화살표는 진행 방향" : "노선 위 정류장 좌표 기준"}, 갱신 시 이동)`
     : "대표 버스 좌표는 인증키 입력 후 노선 데이터에서 표시됩니다. 좌표 없는 항목은 지도에 지어내지 않습니다.";
   note.textContent = busNote;
 }

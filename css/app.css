@@ -235,7 +235,8 @@ input:focus,select:focus{outline:2px solid var(--cyan);border-color:transparent}
 #liveMap{height:min(42vh,380px);border-radius:16px;border:1px solid var(--line);z-index:0}
 .live-icon{background:transparent;border:none;font-size:26px;text-align:center;line-height:38px;
   filter:drop-shadow(0 4px 10px rgba(0,0,0,.6))}
-.live-icon.bus{animation:bob 1s ease-in-out infinite alternate}
+.live-icon.bus{animation:bob 1s ease-in-out infinite alternate;position:relative}
+.live-icon .bus-dir{position:absolute;left:50%;top:2px;font-size:15px;color:#ffd34d;transform-origin:center;text-shadow:0 1px 3px #000;pointer-events:none}
 .live-icon.station{font-size:30px}
 #trainCard{grid-column:span 6}
 #liveMapCard{grid-column:span 6}

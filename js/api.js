@@ -412,3 +412,89 @@ export async function airQuality() {
     time: j.current?.time ? j.current.time.replace("T", " ") : "",
   };
 }
+
+// ---------- 초정밀버스 실시간 GPS 위치 (행정안전부 전국 통합데이터) ----------
+// https://www.data.go.kr/data/15157601/openapi.do
+// GET apis.data.go.kr/B551982/rte/rtm_loc_info
+// 파라미터: serviceKey(필수), pageNo, numOfRows, type=JSON, stdgCd(지자체 법정동코드, 선택)
+// 응답 항목: 지자체코드/명, 노선아이디, 차량번호, 수집일시, 노선번호, 위도, 경도,
+//            방향각, 버스속도, 운행 이벤트, 수신 타입(GNSS/GPS)
+// 주의: 응답 필드 영문명은 실키로 아직 검증되지 않아, 알려진 명명 관례의 별칭들을
+//       모두 허용하는 파서로 읽는다. 좌표가 유효한 항목만 반환한다(가짜 좌표 금지).
+const PRECISE_BUS = "https://apis.data.go.kr/B551982/rte/rtm_loc_info";
+// 과천(4129000000) → 용인(4146000000, 7007-1 기점권) → 경기도(4100000000) → 서울(1100000000)
+const PRECISE_STDG_CANDIDATES = ["4129000000", "4146000000", "4100000000", "1100000000"];
+let preciseStdgCache = null; // 매칭에 성공한 지자체코드 (호출 절약)
+
+function pickField(obj, aliases) {
+  const keys = Object.keys(obj);
+  for (const a of aliases) {
+    const k = keys.find(x => x.toLowerCase() === a.toLowerCase());
+    if (k !== undefined && obj[k] !== "" && obj[k] != null) return obj[k];
+  }
+  return null;
+}
+
+function preciseItems(json) {
+  const header = json?.response?.header;
+  if (header && header.resultCode && !["00", "0"].includes(String(header.resultCode))) {
+    throw new ApiError(`초정밀버스 API: ${header.resultMsg || "오류"} (코드 ${header.resultCode})`, "PRECISE");
+  }
+  const item = json?.response?.body?.items?.item ?? json?.response?.body?.items ?? json?.body?.items?.item;
+  if (Array.isArray(item)) return item;
+  if (item && typeof item === "object") return [item];
+  return [];
+}
+
+export function parsePreciseBusItem(it) {
+  const lat = numOrNull(pickField(it, ["lat", "latitude", "vhclLat", "busLat", "gpsLat", "crdntY", "yCrdnt", "y"]));
+  const lng = numOrNull(pickField(it, ["lot", "lng", "lon", "longitude", "vhclLot", "vhclLng", "busLot", "gpsLot", "gpsLng", "crdntX", "xCrdnt", "x"]));
+  if (lat == null || lng == null) return null;
+  if (lat < 33 || lat > 39.5 || lng < 124 || lng > 132) return null; // 한반도 밖 좌표 제외
+  return {
+    lat, lng,
+    heading: numOrNull(pickField(it, ["drctAngl", "directionAngle", "heading", "angl", "dirAngl", "vhclDrctAngl", "drctnAngl"])),
+    speed: numOrNull(pickField(it, ["spd", "speed", "busSpd", "vhclSpd", "oprSpd"])),
+    plateNo: String(pickField(it, ["vhclNo", "vehicleNo", "plateNo", "carNo", "vhclRegNo", "registNo"]) || "").trim(),
+    routeName: String(pickField(it, ["rteNo", "routeNo", "routeName", "rteNm", "routeNm"]) || "").trim(),
+    routeId: String(pickField(it, ["rteId", "routeId"]) || "").trim(),
+    collectedAt: String(pickField(it, ["clctDt", "collectDt", "dataClctDt", "rcptDt", "clctYmdt", "ocrnDt"]) || "").trim(),
+    stdgCd: String(pickField(it, ["stdgCd"]) || "").trim(),
+    stdgNm: String(pickField(it, ["stdgNm", "stdgName"]) || "").trim(),
+  };
+}
+
+const normPlate = s => String(s || "").replace(/[\s-]/g, "");
+
+// 워칭 버스(노선번호+차량번호)의 실제 GPS 위치. 못 찾으면 null (호출측이 정류장 좌표로 폴백).
+export async function preciseBusLocation(key, { routeName, plateNo } = {}) {
+  requireKey(key);
+  const candidates = preciseStdgCache
+    ? [preciseStdgCache, ...PRECISE_STDG_CANDIDATES.filter(c => c !== preciseStdgCache)]
+    : PRECISE_STDG_CANDIDATES;
+  let lastError = null;
+  for (const stdgCd of candidates) {
+    let items;
+    try {
+      const json = await fetchJson(
+        `${PRECISE_BUS}?serviceKey=${encKey(key)}&pageNo=1&numOfRows=1000&type=JSON&stdgCd=${stdgCd}`);
+      items = preciseItems(json).map(parsePreciseBusItem).filter(Boolean);
+    } catch (e) {
+      lastError = e;
+      if (e.code === "AUTH") throw e; // 키/활용신청 문제면 후보를 바꿔도 소용없음
+      continue;
+    }
+    if (!items.length) continue;
+    const byPlate = plateNo ? items.find(b => normPlate(b.plateNo) === normPlate(plateNo)) : null;
+    const byRoute = routeName ? items.filter(b => b.routeName === String(routeName)) : [];
+    // 차량번호 일치가 최우선. 노선만 일치하는 차량이 여럿이면 어느 차인지 특정할 수 없어 쓰지 않는다.
+    const found = byPlate || (byRoute.length === 1 ? byRoute[0] : null);
+    if (found) {
+      preciseStdgCache = stdgCd;
+      return { ...found, stdgCd: found.stdgCd || stdgCd,
+        source: "초정밀버스 실시간 GPS (행정안전부 전국 통합데이터)" };
+    }
+  }
+  if (lastError && !preciseStdgCache) throw lastError;
+  return null;
+}
