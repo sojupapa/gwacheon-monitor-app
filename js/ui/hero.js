@@ -58,7 +58,7 @@ export function renderHero(d, state, now = Date.now()) {
   el.classList.toggle("soon", !!b1 && b1.min <= 3);
 
   // 도로: 오른쪽 끝이 우리 정류장
-  const span = Math.min(24, Math.max(6, (b1?.away ?? 0) + 1, (b2?.away ?? 0) + 1));
+  const span = Math.min(30, Math.max(6, (b1?.away ?? 0) + 1, (b2?.away ?? 0) + 1));
   const ticks = q(".ticks");
   if (Number(ticks.dataset.n) !== span) {
     ticks.dataset.n = span;

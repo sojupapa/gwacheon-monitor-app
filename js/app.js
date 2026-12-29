@@ -17,7 +17,7 @@ import { renderMarket } from "./ui/market.js";
 import { mountMap, renderMap } from "./ui/map.js";
 import { liveBuses } from "./ui/live.js";
 
-const VERSION = "1.1.0"; // 배포할 때 version.json, sw.js와 함께 올린다
+const VERSION = "1.1.1"; // 배포할 때 version.json, sw.js와 함께 올린다
 // 키 파일이 없어도 앱은 떠야 한다.
 const cfg = await import("./config.js").catch(() => ({}));
 let state = store.load();
