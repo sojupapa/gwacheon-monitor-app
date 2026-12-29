@@ -7,216 +7,41 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>과천 모니터 — 버스·날씨·시장</title>
+<title>과천 모니터</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="css/digits.css">
 <link rel="stylesheet" href="css/app.css">
-<link rel="modulepreload" href="js/config.js">
 </head>
 <body>
-<div class="aurora" aria-hidden="true"></div>
-
-<header class="topbar">
-  <div class="brand">
-    <div class="brand-mark">◉</div>
-    <div>
-      <h1>과천 모니터</h1>
-      <p id="todayLine">—</p>
-    </div>
-  </div>
-  <div class="clockbox">
-    <div id="clock" class="clock">--:--:--</div>
-    <div class="freshness">
-      <span id="modeBadge" class="badge">대기</span>
-      <span id="lastUpdated">아직 갱신 안 됨</span>
-      <span id="countdown" class="countdown"></span>
-    </div>
-  </div>
-  <div class="top-actions">
-    <button id="refreshBtn" class="btn primary" type="button">↻ 새로고침</button>
-    <button id="speakBtn" class="btn" type="button" title="7007-1·4호선 서울방향·날씨(등교/하교 강수) 읽어주기">🔊 읽어주기</button>
-    <button id="fullscreenBtn" class="btn" type="button">⛶ 전체화면</button>
-    <button id="wakeBtn" class="btn" type="button" title="화면 꺼짐 방지">☀ 화면유지</button>
-    <button id="settingsBtn" class="btn" type="button">⚙ 설정</button>
-  </div>
+<header class="top">
+  <div class="now"><time id="clock" class="num">--:--</time><span id="date"></span></div>
+  <div class="status" role="status"><span id="mode" class="mode"></span><span id="updated"></span><span id="countdown" class="num"></span></div>
+  <nav class="tools" aria-label="도구">
+    <button id="btnRefresh" type="button">새로고침</button>
+    <button id="btnSpeak" type="button">읽어주기</button>
+    <button id="btnFull" type="button">전체화면</button>
+    <button id="btnWake" type="button" aria-pressed="false">화면유지</button>
+    <button id="btnSettings" type="button">설정</button>
+  </nav>
 </header>
+<div id="banner" class="banner" hidden></div>
 
-<div id="keyBanner" class="banner hidden">
-  <strong>공공데이터 인증키가 아직 없어요.</strong>
-  버스·기상청 실데이터는 키를 넣어야 표시됩니다. 가짜 숫자는 보여주지 않습니다.
-  <button id="keyBannerBtn" class="btn small primary" type="button">키 입력하기</button>
-  <a href="https://www.data.go.kr" target="_blank" rel="noopener">공공데이터포털에서 발급</a>
-</div>
-
-<main class="grid">
-  <!-- 대표 버스 -->
-  <section class="card hero" id="heroCard">
-    <div class="card-head">
-      <h2><span class="dot live"></span> 대표 버스</h2>
-      <span class="source" data-source="bus">경기도 버스정보 API</span>
-    </div>
-    <div id="heroBody" class="hero-body"><p class="empty">불러오는 중…</p></div>
+<main>
+  <section id="hero" class="hero" aria-label="대표 버스"></section>
+  <section id="train" class="card train" aria-label="4호선"></section>
+  <section id="weather" class="card weather" aria-label="과천 날씨"><canvas aria-hidden="true"></canvas><div class="wx"></div></section>
+  <section id="stops" class="stops" aria-label="정류장 도착현황">
+    <div class="bar"><h2>정류장 도착현황</h2><button id="btnEdit" type="button" aria-pressed="false">편집</button><button id="btnAdd" type="button" class="strong">정류장 추가</button></div>
+    <div id="stopList" class="stop-list"></div>
   </section>
-
-  <!-- 날씨 -->
-  <section class="card" id="weatherCard">
-    <div class="card-head">
-      <h2>🌦 과천 날씨</h2>
-      <span class="source" id="weatherSource">기상청</span>
-    </div>
-    <div class="wx-stage"><canvas id="wxFx" aria-hidden="true"></canvas><div id="weatherBody"><p class="empty">불러오는 중…</p></div></div>
-  </section>
-
-  <!-- 정류장 카드들 -->
-  <section class="card wide" id="stopsCard">
-    <div class="card-head">
-      <h2>🚌 정류장 도착현황</h2>
-      <div class="head-actions">
-        <button id="addStopBtn" class="btn small primary" type="button">＋ 정류장/버스 추가</button>
-      </div>
-    </div>
-    <div id="stopsBody" class="stops"></div>
-  </section>
-
-  <!-- 열차: 정부과천청사역 4호선 -->
-  <section class="card" id="trainCard">
-    <div class="card-head">
-      <h2>🚇 정부과천청사역 · 4호선</h2>
-      <span class="source" id="trainSource">서울 열린데이터광장</span>
-    </div>
-    <div id="trainBody"><p class="empty">불러오는 중…</p></div>
-  </section>
-
-  <!-- 실시간 위치 지도 -->
-  <section class="card" id="liveMapCard">
-    <div class="card-head">
-      <h2>🗺 실시간 위치</h2>
-      <span class="source">좌표가 확인된 정류장·버스만 표시</span>
-    </div>
-    <div id="liveMap"></div>
-    <p class="small-note" id="liveMapNote">버스 마커는 노선 위 현재 정류장 좌표 기준입니다. GPS 실시간 좌표가 아닙니다.</p>
-  </section>
-
-  <!-- 국내 시장 -->
-  <section class="card" id="krCard">
-    <div class="card-head">
-      <h2>📈 국내 시장</h2>
-      <span class="source" id="krSource">금융위원회 공공데이터</span>
-    </div>
-    <div id="krBody"><p class="empty">불러오는 중…</p></div>
-  </section>
-
-  <!-- 미국 시장 -->
-  <section class="card" id="usCard">
-    <div class="card-head">
-      <h2>🇺🇸 어제 미국시장</h2>
-      <span class="source" id="usSource">전 거래일 종가</span>
-    </div>
-    <div id="usBody"><p class="empty">불러오는 중…</p></div>
-  </section>
+  <section id="mapCard" class="card map-card" aria-label="지도"><div class="bar"><h2>버스 위치</h2><span id="mapBadge" class="tag" hidden></span></div><div id="map" class="map"></div><p id="mapNote" class="src"></p></section>
+  <section id="market" class="card market" aria-label="시장"></section>
 </main>
 
-<footer class="foot">
-  <span>데이터 출처·기준시각은 각 카드에 표시됩니다. 도착예측은 경기버스정보 실시간 예측값으로 도로 상황에 따라 달라질 수 있습니다.</span>
-  <span id="netStatus"></span>
-</footer>
-
-<!-- 추가 모달 -->
-<div id="addModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="정류장 버스 추가">
-  <div class="modal-box wide-box">
-    <div class="modal-head">
-      <h3>정류장 / 버스 추가</h3>
-      <button class="btn small" data-close="addModal" type="button">닫기</button>
-    </div>
-    <div class="tabs">
-      <button class="tab active" data-tab="search" type="button">검색으로 추가</button>
-      <button class="tab" data-tab="map" type="button">지도에서 추가</button>
-    </div>
-    <div id="tab-search" class="tab-pane">
-      <div class="search-row">
-        <select id="searchType">
-          <option value="station">정류장명/번호</option>
-          <option value="route">버스번호</option>
-        </select>
-        <input id="searchInput" type="search" placeholder="예: 정부과천청사역, 21009, 7007-1" autocomplete="off">
-        <button id="searchBtn" class="btn primary" type="button">검색</button>
-      </div>
-      <p class="hint">경기도 버스정보 API로 검색합니다. 인증키가 필요합니다.</p>
-      <div id="searchResults" class="results"></div>
-    </div>
-    <div id="tab-map" class="tab-pane hidden">
-      <p class="hint">지도를 움직인 뒤 “이 위치 주변 정류장 찾기”를 누르세요. 마커를 누르면 추가할 수 있습니다.</p>
-      <div id="map"></div>
-      <div class="search-row">
-        <button id="mapHereBtn" class="btn" type="button">📍 내 위치</button>
-        <button id="mapSearchBtn" class="btn primary" type="button">이 위치 주변 정류장 찾기</button>
-      </div>
-      <div id="mapResults" class="results"></div>
-    </div>
-  </div>
-</div>
-
-<!-- 설정 모달 -->
-<div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="설정">
-  <div class="modal-box">
-    <div class="modal-head">
-      <h3>설정</h3>
-      <button class="btn small" data-close="settingsModal" type="button">닫기</button>
-    </div>
-    <label class="field">
-      <span>공공데이터포털 인증키 (버스·기상청·금융위 공통)</span>
-      <input id="apiKeyInput" type="password" placeholder="디코딩 키를 붙여넣으세요" autocomplete="off">
-      <small>키는 이 기기 브라우저(localStorage)에만 저장되고 코드·서버로 전송되지 않습니다. 발급: data.go.kr 로그인 → “경기도 버스도착정보”, “기상청 단기예보”, “금융위원회 주식시세정보” 각각 활용신청(자동승인).</small>
-    </label>
-    <label class="field">
-      <span>서울 열린데이터광장 인증키 (지하철 실시간 도착, 선택)</span>
-      <input id="seoulKeyInput" type="password" placeholder="4호선 실시간 도착용 키" autocomplete="off">
-      <small>data.seoul.go.kr 회원가입 → “서울시 지하철 실시간 도착정보” 활용신청 후 발급. 키가 없으면 열차 카드는 역 순서 안내만 표시하고 도착시간을 지어내지 않습니다.</small>
-    </label>
-    <fieldset class="field voice-field">
-      <legend>🔊 음성 알림 / 설명</legend>
-      <label class="check-row"><input id="voiceEnabled" type="checkbox"> 출근시간 음성 도착 알림 켜기</label>
-      <div class="field-row">
-        <label class="field"><span>도착 몇 분 전부터</span><input id="voiceLeadMin" type="number" min="2" max="60" step="1"></label>
-        <label class="field"><span>워칭 교통편 (쉼표 구분)</span><input id="voiceRoutes" type="text" placeholder="7007-1,3030,4호선"></label>
-      </div>
-      <label class="check-row"><input id="voiceAutoBrief" type="checkbox"> 갱신 때마다 현재 상태 자동 낭독 (기본 꺼짐)</label>
-      <div class="search-row">
-        <button id="voiceTestBtn" class="btn small primary" type="button">음성 테스트 / 활성화</button>
-        <button id="voiceStopBtn" class="btn small" type="button">읽기 중단</button>
-      </div>
-      <small>브라우저 정책상 음성은 한 번 눌러 활성화해야 합니다. 알림은 설정한 출근시간 동안, 워칭 교통편이 도착 임계값(예: 20분 → 10분 → 5분 → 1분)에 들어올 때 한 번씩만 울리고, 같은 버스로 반복하지 않습니다.</small>
-    </fieldset>
-    <div class="field-row">
-      <label class="field"><span>출근 시작</span><input id="commuteStart" type="time"></label>
-      <label class="field"><span>출근 종료</span><input id="commuteEnd" type="time"></label>
-      <label class="field"><span>출근 요일</span>
-        <select id="commuteDays">
-          <option value="weekday">평일만</option>
-          <option value="everyday">매일</option>
-        </select>
-      </label>
-    </div>
-    <div class="field-row">
-      <label class="field"><span>출근시간 새로고침(초)</span><input id="refreshCommute" type="number" min="30" step="10"></label>
-      <label class="field"><span>평상시 새로고침(초)</span><input id="refreshNormal" type="number" min="60" step="30"></label>
-    </div>
-    <label class="field">
-      <span>관심 종목 코드 (쉼표 구분, 금융위 일별시세)</span>
-      <input id="stockCodes" type="text" placeholder="005930,000660">
-      <small>실시간 호가가 아닌 공공데이터 일별 종가 기준입니다. 실시간은 증권사 앱을 확인하세요.</small>
-    </label>
-    <div class="modal-actions">
-      <button id="settingsSave" class="btn primary" type="button">저장하고 새로고침</button>
-      <button id="settingsReset" class="btn danger" type="button">기본값으로 초기화</button>
-    </div>
-  </div>
-</div>
-
-<div id="toast" class="toast hidden"></div>
-
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<dialog id="dlgAdd" aria-label="정류장 추가"></dialog>
+<dialog id="dlgSettings" aria-label="설정"></dialog>
+<div id="toast" class="toast" role="status"></div>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

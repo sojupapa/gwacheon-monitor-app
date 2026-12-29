@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["icn1"],
+  "functions": { "api/relay.mjs": { "maxDuration": 10 } },
+  "rewrites": [
+    { "source": "/subway/arrivals", "destination": "/api/relay?p=/subway/arrivals" },
+    { "source": "/health", "destination": "/api/relay?p=/health" }
+  ]
+}

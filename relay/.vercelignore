@@ -1,0 +1,6 @@
+server.mjs
+worker.mjs
+install.sh
+docker-compose.yml
+.env*
+README.md

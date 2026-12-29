@@ -2,7 +2,8 @@ name: Update US market data
 
 on:
   schedule:
-    - cron: "0 23 * * *"
+    - cron: "0 23 * * *"   # 08:00 KST
+    - cron: "40 0 * * *"   # 09:40 KST, 첫 실행이 실패하거나 빠졌을 때 대비
   workflow_dispatch:
 
 permissions:
@@ -19,11 +20,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch US indices (Stooq, Yahoo fallback)
         run: python3 scripts/update_us_market.py
-      - name: Commit if changed
+      - name: Commit if prices changed
         run: |
-          if git diff --quiet -- data/us-market.json; then
-            echo "변경 없음"
-            exit 0
+          # updatedAt만 바뀐 경우는 커밋하지 않는다
+          if git diff -I'"updatedAt"' --quiet -- data/us-market.json; then
+            echo "변경 없음"; exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
