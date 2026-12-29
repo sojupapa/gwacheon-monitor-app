@@ -17,7 +17,7 @@ import { renderMarket } from "./ui/market.js";
 import { mountMap, renderMap } from "./ui/map.js";
 import { liveBuses } from "./ui/live.js";
 
-const VERSION = "1.0.0"; // 배포할 때 version.json, sw.js와 함께 올린다
+const VERSION = "1.1.0"; // 배포할 때 version.json, sw.js와 함께 올린다
 // 키 파일이 없어도 앱은 떠야 한다.
 const cfg = await import("./config.js").catch(() => ({}));
 let state = store.load();
@@ -106,7 +106,8 @@ const refreshKr = slow("kr", 3600000, () => krMarket(dataKey(), state.stockCodes
 const refreshUs = slow("us", 1800000, () => usMarket(), () => draw.market());
 
 // ---------- 갱신 주기 ----------
-let running = null, queued = false, nextAt = 0, lastAt = null;
+let running = null, queued = false, nextAt = 0, lastAt = null, trainAt = 0;
+const TRAIN_MS = 120000; // 열차는 빨리 움직여 평소에도 2분마다 갱신한다 (새벽 제외)
 const intervalMs = () => {
   let s = store.refreshSeconds(state);
   // 한도가 가까우면 출근시간을 위해 평소 갱신을 늦춘다.
@@ -117,6 +118,7 @@ function refresh({ force = false } = {}) {
   if (running) { if (force) queued = true; return running; }
   const btn = $("#btnRefresh"); btn.classList.add("busy"); btn.setAttribute("aria-busy", "true");
   nextAt = Date.now() + intervalMs();
+  trainAt = Date.now();
   const buses = refreshBus();
   running = Promise.allSettled([buses, refreshTrain(), refreshWeather(force), refreshKr(force), refreshUs(force)]).then(() => {
     lastAt = new Date(); running = null; btn.classList.remove("busy"); btn.removeAttribute("aria-busy");
@@ -138,7 +140,9 @@ function watched() {
   for (const name of state.voiceRoutes) {
     if (/^4호선/.test(name)) {
       const v = trainView(D.train);
-      v.up.forEach(t => items.push({ id: `train${t.id}`, min: t.min, steps: [Math.min(5, state.voiceLeadMin)], label: `4호선 서울 방향 ${t.dest ? `${t.dest}행 ` : ""}열차, ${v.mode === "timetable" ? "시간표로 " : ""}` }));
+      // 남은 분이 없으면 역 수로 알린다: 2역 전에 한 번.
+      v.up.filter(t => t.min == null && !t.here && t.away >= 0).forEach(t => items.push({ id: `train${t.id}`, min: t.away, steps: [2], label: `4호선 서울 방향 ${t.dest ? `${t.dest}행 ` : ""}열차가`, text: t.away ? `${t.away}역 전, ${t.at}역에 있습니다.` : "곧 도착합니다." }));
+      v.up.filter(t => t.min != null && !t.here).forEach(t => items.push({ id: `train${t.id}`, min: t.min, steps: [Math.min(5, state.voiceLeadMin)], label: `4호선 서울 방향 ${t.dest ? `${t.dest}행 ` : ""}열차, ${v.mode === "timetable" ? "시간표로 " : ""}` }));
       continue;
     }
     let a = null, at = null, where = "";
@@ -245,6 +249,7 @@ function tick() {
   if (clock !== lastMinute) { lastMinute = clock; if (lastAt && !document.hidden) { draw.hero(); draw.stops(); draw.train(); draw.weather(); } if (lastAt) announce(); }
   // 출근시간이 시작되면 5분 간격이 끝나기를 기다리지 않는다.
   if (nextAt - now > intervalMs() + 1000) nextAt = +now + intervalMs();
+  if (relayUrl() && lastAt && !running && !document.hidden && navigator.onLine && now - trainAt >= TRAIN_MS && store.refreshSeconds(state) < 1800) { trainAt = +now; refreshTrain(); }
   const background = commute && state.voiceEnabled && voice.isUnlocked();
   if (now >= nextAt && !running && navigator.onLine && (!document.hidden || background)) refresh();
 }

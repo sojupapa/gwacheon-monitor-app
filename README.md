@@ -18,12 +18,14 @@
 
 태블릿 크롬에서 주소를 열고 메뉴 > 홈 화면에 추가 > 설치를 누릅니다. 충전기를 꽂고 앱에서 **화면유지**를 켭니다. 음성 알림은 앱을 열 때마다 화면을 한 번 눌러야 소리가 납니다.
 
-## 4호선 표시하기
+## 4호선
 
-실시간이 기본이고, 실시간이 끊기면 시간표로 바뀝니다.
+실시간으로 표시합니다. 서울시 API를 Firebase `gc-icecrews`(서울 리전)의 중계 기능 `gwacheonSubway`가 대신 부르고, 앱은 `js/site.js`의 주소로 받습니다. 서울 키는 비공개 저장소 `icecrews-web`의 GitHub Secret `SEOUL_KEY`에만 있습니다.
 
-1. **시간표 (예비)**: [data.go.kr](https://www.data.go.kr/data/15098554/openapi.do)에서 `국토교통부_(TAGO)_지하철정보`를 활용신청합니다. 기존 키를 그대로 쓰므로 앱에서 할 일은 없습니다. 설·추석·대체공휴일까지 반영하려면 [`한국천문연구원_특일 정보`](https://www.data.go.kr/data/15012690/openapi.do)도 신청합니다.
-2. **실시간**: Vercel 서울 리전(무료, NAS 불필요)에 중계 서버를 둡니다. [relay/README.md](relay/README.md)의 A를 따라 하세요.
+- 이 구간은 남은 분이 제공되지 않아 "3역 전"처럼 역 수로 표시합니다 (2026-12-29 실제 응답으로 확인).
+- 중계 코드를 바꾸면 `icecrews-web/gwacheon-relay`를 고치고 `deploy-gwacheon-relay` 브랜치에 푸시합니다. 클럽 홈페이지 배포와는 분리돼 있습니다.
+- 실시간이 끊길 때 시간표로 바꿔 보여주려면 data.go.kr에서 [`국토교통부_(TAGO)_지하철정보`](https://www.data.go.kr/data/15098554/openapi.do)를 활용신청하세요. 설·추석까지 반영하려면 [`특일 정보`](https://www.data.go.kr/data/15012690/openapi.do)도 필요합니다.
+- 다른 중계 방법(Vercel, NAS)은 [relay/README.md](relay/README.md)에 있습니다.
 
 ## 인증키
 

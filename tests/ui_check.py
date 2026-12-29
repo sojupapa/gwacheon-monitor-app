@@ -75,6 +75,9 @@ with sync_playwright() as p:
     k = len([s for s in said if "7007-1" in s]); g.clock.run_for(61000); g.wait_for_timeout(500); ok("중복 알림 없음", len([s for s in g.evaluate("SAID") if "7007-1" in s]) <= k + 1)
     g.screenshot(path=OUT/"live.png", full_page=True); ok("오류 없음(실시간)", not g.errors, g.errors)
 
+    g = page(1280, 800, "MOCK.train='stations';", store="{voiceEnabled:true,voiceRoutes:['4호선']}")
+    t = g.inner_text("#train"); ok("역 수 표시(실제 응답 형태)", "1역 전" in t and "인덕원역" in t and "남은 분이 제공되지 않아" in t and "분\n" not in t, t)
+    g.mouse.click(400, 300); g.clock.run_for(61000); g.wait_for_timeout(500); said = g.evaluate("SAID.filter(x=>x.trim())"); ok("4호선 역 수 알림", any("1역 전" in x for x in said), said); g.locator("#train").screenshot(path=OUT/"train.png")
     g = page(1280, 800, "MOCK.busFail=true;MOCK.train='none';")
     t = g.inner_text("main"); ok("실패 시 이유 표시, 숫자 없음", "활용신청" in t and g.locator("#hero .next").is_hidden() and "12" not in g.inner_text("#hero .eta-n"), t[:300]); g.screenshot(path=OUT/"fail.png", full_page=True)
     ok("오류 없음(실패)", not g.errors, g.errors)

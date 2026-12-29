@@ -6,7 +6,8 @@ import { WINDOW, HOME, nextTrains, stationIndex } from "../sources/subway.js";
 export function trainView(d, now = new Date()) {
   if (d.live && now - d.live.at < 300000) {
     const gone = Math.floor((now - d.live.at) / 60000);
-    const adj = l => l.map(t => ({ ...t, min: t.min == null ? null : Math.max(0, t.min - gone) }));
+    // 도착한 열차는 90초가 지나면 떠난 것으로 보고 지운다.
+    const adj = l => l.filter(t => !(t.here && t.received && now - t.received > 90000)).map(t => ({ ...t, min: t.min == null ? null : Math.max(0, t.min - gone) }));
     return { mode: "live", up: adj(d.live.up), down: adj(d.live.down) };
   }
   if (d.plan) return { mode: "timetable", up: nextTrains(d.plan.table.up, now), down: nextTrains(d.plan.table.down, now) };
@@ -34,7 +35,11 @@ export function renderTrain(box, d, now = new Date()) {
   const src = $(":scope > .src", box);
   src.className = "src" + (v.mode === "none" && !d.loading ? " warn" : "");
   const parts = [];
-  if (v.mode === "live") parts.push(`${d.live.source}, ${hm(d.live.at)} 조회`);
+  if (v.mode === "live") {
+    parts.push(`서울 열린데이터광장, ${hm(d.live.received || d.live.at)} 수신.`);
+    const l = [...v.up, ...v.down];
+    if (l.length && l.every(t => t.min == null || t.here)) parts.push("이 구간은 남은 분이 제공되지 않아 역 수로 표시합니다.");
+  }
   if (v.mode === "timetable") {
     parts.push(`${d.plan.source}, ${d.plan.dayName} 기준. 열차 위치는 표시할 수 없습니다.`);
     if (!d.plan.holidayKnown) parts.push("설·추석·대체공휴일은 반영되지 않습니다.");
@@ -42,8 +47,8 @@ export function renderTrain(box, d, now = new Date()) {
   if (v.mode === "none") parts.push(...[d.liveError, d.planError].filter(Boolean));
   text(src, parts.join(" "));
 }
-const where = t => t.at ? `${t.at}역${t.away > 0 ? `, ${t.away}역 전` : ""}` : t.message;
-const big = t => t.min == null ? h("span.n.word", t.away > 0 ? `${t.away}역 전` : t.message || "시간 정보 없음") : t.min <= 0 ? h("span.n.word", "곧 도착") : h("span.n.num", t.min, h("small", "분"));
+const where = t => t.at ? `${t.at}역${t.away > 0 && t.min != null ? `, ${t.away}역 전` : ""}` : t.message;
+const big = t => t.here ? h("span.n.word", t.here) : t.min == null ? h("span.n.word", t.away > 0 ? `${t.away}역 전` : t.message || "시간 정보 없음") : t.min <= 0 ? h("span.n.word", "곧 도착") : h("span.n.num", t.min, h("small", "분"));
 
 // 실제 위치가 확인된 열차만 선로에 올린다. 5개 역 밖이면 가장자리에 표시한다.
 function cars(box, v) {

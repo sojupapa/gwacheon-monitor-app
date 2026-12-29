@@ -1,7 +1,9 @@
 // 서울 지하철 API 중계의 공통 부분. NAS(server.mjs)와 Cloudflare Worker(worker.mjs)가 함께 쓴다.
 // 역 하나만 조회할 수 있고 주소를 넘겨받지 않으므로, 남이 다른 용도로 쓸 수 없다.
 const UPSTREAM = "http://swopenapi.seoul.go.kr/api/subway";
-const TTL = 40_000; // 여러 기기가 동시에 불러도 서울 API는 40초에 한 번만 호출
+// 여러 기기가 동시에 불러도 아침(6~10시)에는 40초, 그 외에는 110초에 한 번만 서울 API를 부른다.
+// 하루 한도 1,000회를 넘지 않게 하기 위함이다.
+const ttl = t => { const h = new Date(t + 9 * 3600_000).getUTCHours(); return h >= 6 && h < 10 ? 40_000 : 110_000; };
 let cache = null, pending = null;
 export const resetCache = () => { cache = null; pending = null; };
 
@@ -22,7 +24,7 @@ export async function handle({ method, path, origin }, { key, origins, fetchImpl
   if (path !== "/subway/arrivals") return out(404, { code: "RELAY-ERROR", message: "없는 주소입니다" });
   if (origin && !allowed) return out(403, { code: "RELAY-ERROR", message: "허용되지 않은 사이트입니다" });
   if (!key) return out(200, { code: "RELAY-ERROR", message: "SEOUL_KEY가 설정되지 않았습니다" });
-  if (cache && now() - cache.at < TTL) return out(200, cache.body);
+  if (cache && now() - cache.at < ttl(now())) return out(200, cache.body);
   try {
     pending ||= load(key, fetchImpl).finally(() => { pending = null; });
     const body = await pending;

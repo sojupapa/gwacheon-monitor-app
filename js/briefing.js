@@ -57,7 +57,7 @@ export function buildBriefing({ bus, train, hours }, now = new Date()) {
   if (!train || train.mode === "none") out.push("4호선 서울 방향 열차 정보는 확인할 수 없습니다.");
   else if (!t) out.push("4호선 서울 방향은 도착 예정 열차가 없습니다.");
   else if (train.mode === "timetable") out.push(`4호선 서울 방향은 시간표로 ${minWord(t.min)} ${t.dest ? `${t.dest}행 ` : ""}열차가 있습니다. 실시간 정보는 아닙니다.`);
-  else out.push(`4호선 서울 방향 ${t.dest ? `${t.dest}행 ` : ""}열차는 ${t.min != null ? `${minWord(t.min)} 도착 예정입니다` : t.away > 0 ? `${t.away}역 전에 있습니다` : "위치만 확인됩니다"}${t.min != null && t.at ? `. 지금 ${t.at}역입니다` : ""}.`);
+  else out.push(`4호선 서울 방향 ${t.dest ? `${t.dest}행 ` : ""}열차는 ${t.here ? `지금 역에 ${t.here === "진입 중" ? "들어오고 있습니다" : t.here === "도착" ? "도착해 있습니다" : "출발했습니다"}` : t.min != null ? `${minWord(t.min)} 도착 예정입니다` : t.away > 0 ? `${t.away}역 전, ${t.at}역에 있습니다` : "위치만 확인됩니다"}${!t.here && t.min != null && t.at ? `. 지금 ${t.at}역입니다` : ""}.`);
   for (const w of schoolWindows(hours, now)) out.push(windowSentence(w));
   return out.join(" ");
 }

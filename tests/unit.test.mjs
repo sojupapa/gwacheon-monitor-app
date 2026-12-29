@@ -76,6 +76,15 @@ test("4호선: 수신시각 보정, 0초 처리, 어긋난 방향·다른 호선
   assert.deepEqual(r.up.map(t => [t.id, t.min, t.away]), [["4100", 3, 2], ["4102", null, 3]]);
   assert.deepEqual(r.down.map(t => t.id), ["9"]);
 });
+test("4호선: 2026-12-29 실제 응답(초 없음, 역 수만)", () => {
+  const list = [row({ barvlDt: "0", btrainNo: "4574", arvlCd: "1", arvlMsg3: "정부과천청사", recptnDt: "2026-12-29 11:47:42" }), row({ barvlDt: "0", btrainNo: "4576", arvlCd: "99", arvlMsg3: "범계", arvlMsg2: "[3]번째 전역 (범계)", recptnDt: "2026-12-29 11:47:42" }), row({ updnLine: "하행", bstatnNm: "오이도", barvlDt: "0", btrainNo: "4579", arvlCd: "99", arvlMsg3: "경마공원", recptnDt: "2026-12-29 11:48:20" })];
+  const at = kst("2026-12-29 11:48:30"), r = sub.parseArrivals(okS(list), +at);
+  assert.deepEqual(r.up.map(t => [t.id, t.here, t.min, t.away]), [["4574", "도착", 0, 0], ["4576", "", null, 3]]);
+  assert.deepEqual(r.down.map(t => [t.min, t.away]), [[null, 3]]); assert.equal(hm(r.received), "11:48");
+  assert.deepEqual(trainView({ live: { ...r, at } }, kst("2026-12-29 11:49:30")).up.map(t => t.id), ["4576"]);
+  const say = up => br.buildBriefing({ train: { mode: "live", up } }, at);
+  assert.match(say(r.up), /도착해 있습니다/); assert.match(say([r.up[1]]), /불암산행 열차는 3역 전, 범계역에 있습니다\./);
+});
 test("4호선: 직접 실패는 30분 쉬고, INFO-200은 15분 쉬며, 중계 오류를 구분", async () => {
   sub.resetSubway(); mock(() => new TypeError("fail"));
   await assert.rejects(sub.realtime({ seoulKey: "k" }), e => e.code === "NO_RELAY"); await assert.rejects(sub.realtime({ seoulKey: "k" }));

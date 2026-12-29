@@ -46,7 +46,7 @@ export class Announcer {
       if (!active) continue; // 음성이 꺼져 있거나 잠겨 있으면 단계를 소모하지 않는다
       const hit = Math.min(...it.steps.filter(s => it.min <= s));
       if (hit >= r.done || hit === Infinity) continue;
-      const line = `${it.label} ${it.min <= 0 ? "곧 도착합니다" : `${it.min}분 후 도착합니다`}.`;
+      const line = it.text ? `${it.label} ${it.text}` : `${it.label} ${it.min <= 0 ? "곧 도착합니다" : `${it.min}분 후 도착합니다`}.`;
       if (this.say(line)) { r.done = hit; said.push(line); }
     }
     for (const [id, r] of this.seen) if (now - r.at > GRACE) this.seen.delete(id);

@@ -69,8 +69,12 @@ export function parseArrivals(json, now = Date.now()) {
       id: String(a.btrainNo || ""), dest, min: sec == null ? null : Math.floor(sec / 60),
       at: stationIndex(a.arvlMsg3) >= 0 ? a.arvlMsg3 : "", message: a.arvlMsg2 || "",
       away: stationsAway(a.arvlMsg3, dir), received: parseKst(a.recptnDt),
+      // 이 역에 들어오는 중이거나 도착한 상태 (0 진입, 1 도착, 2 출발)
+      here: { 0: "진입 중", 1: "도착", 2: "출발" }[String(a.arvlCd)] || "",
     });
   }
+  const all = [...out.up, ...out.down].map(t => +(t.received || 0));
+  out.received = all.some(Boolean) ? new Date(Math.max(...all)) : null;
   const rank = t => t.min ?? (t.away != null ? t.away * 2.5 : 999); // 정렬용일 뿐 화면에는 쓰지 않는다
   for (const d of ["up", "down"]) out[d] = out[d].sort((x, y) => rank(x) - rank(y)).slice(0, 2);
   return out;

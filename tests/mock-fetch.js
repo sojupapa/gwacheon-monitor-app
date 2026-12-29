@@ -47,8 +47,8 @@
     if (u.includes("SpcdeInfo")) return J(port([{ locdate: 20260101, isHoliday: "Y" }]));
     if (/SubwaySttnList/.test(u)) return S.train === "none" ? new Response("Forbidden", { status: 403 }) : J(port([{ subwayStationId: "X1", subwayStationName: "정부과천청사", subwayRouteName: "4호선" }]));
     if (/SchdulList/.test(u)) return J(port(times(u.includes("upDownTypeCode=U"))));
-    if (u.includes("/subway/arrivals")) return S.train === "live" ? J(live()) : J({ code: "INFO-200", message: "없음" });
-    if (u.includes("version.json")) return J({ version: "1.0.0" });
+    if (u.includes("/subway/arrivals")) return S.train === "stations" ? J({ errorMessage: { code: "INFO-000" }, realtimeArrivalList: [T("상행", "불암산", 0, "인덕원", "4576"), T("상행", "진접", 0, "산본", "4578"), T("하행", "오이도", 0, "경마공원", "4579")] }) : S.train === "live" ? J(live()) : J({ code: "INFO-200", message: "없음" });
+    if (u.includes("version.json")) return J({ version: "1.1.0" });
     if (/swopenapi/.test(u)) throw new TypeError("Failed to fetch");
     return real ? real(u, o) : J({});
   };
