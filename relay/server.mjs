@@ -5,6 +5,9 @@ const key = (process.env.SEOUL_KEY || "").trim();
 const origins = (process.env.ALLOW_ORIGINS || "https://sojupapa.github.io").split(",").map(s => s.trim());
 const port = Number(process.env.PORT || 8787);
 createServer(async (req, res) => {
-  const r = await handle({ method: req.method, path: new URL(req.url, "http://x").pathname, origin: req.headers.origin || "" }, { key, origins });
+  const url = new URL(req.url, "http://x");
+  let body = "";
+  for await (const c of req) { body += c; if (body.length > 5000) { res.writeHead(413).end(); return; } }
+  const r = await handle({ method: req.method, path: url.pathname, query: url.searchParams, body, origin: req.headers.origin || "" }, { key, origins });
   res.writeHead(r.status, r.headers); res.end(r.body);
 }).listen(port, () => console.log(`4호선 중계 서버 시작: 포트 ${port}, 키 ${key ? "있음" : "없음"}`));

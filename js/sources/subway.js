@@ -149,7 +149,7 @@ async function fetchTimetable(key, day) {
   throw lastError;
 }
 
-const FIXED = new Set(["0101", "0301", "0505", "0606", "0815", "1003", "1009", "1225"]);
+const FIXED = new Set(["0101", "0301", "0501", "0505", "0606", "0717", "0815", "1003", "1009", "1225"]);
 async function holidays(key, year) {
   const ck = `holidays:${year}`;
   const hit = diskCache.get(ck, 30 * 86400000);

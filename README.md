@@ -51,3 +51,12 @@ npm run check                        # 문법 검사
 npm test                             # 단위 테스트 (키 불필요, Node 22)
 python3 tests/ui_check.py /tmp/shots # 화면 점검과 스크린샷 (playwright, 크롬 필요)
 ```
+
+## v2 (`/v2/`)
+
+새 화면은 `v2/`에 있고 기존 화면(`/`)과 따로 열린다. 버스·열차·날씨 모듈, `js/config.js`, 정류장 설정은 기존 것을 함께 쓴다.
+
+- 홈 화면: 출근, 거실, 액자, 시장, 밤. 시간대에 따라 바뀌고 손으로 고정할 수도 있다.
+- 달력(구글·네이버 등 iCal 주소, 읽기 전용), 음력, 공휴일, 디데이, 메모, 휴대폰 메모(QR, 암호화 후 ntfy.sh 경유), 알람, 타이머, 말로 하는 명령, 사진 액자, 유튜브 음악, 지연 시세와 차트.
+- 지연 시세와 캘린더는 중계 서버의 `/quotes`, `/calendar`가 필요하다. 시세를 받지 못하면 금융위 종가와 `data/us-market.json`을 표시하고 그렇게 적는다.
+- 점검: `npm run check`, `npm test`, `python3 tests/v2_check.py /tmp/shots`. 배포할 때 `v2/version.json`과 `v2/js/app.js`의 버전을 함께 올린다.

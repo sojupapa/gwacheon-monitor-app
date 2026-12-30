@@ -4,6 +4,8 @@
   "functions": { "api/relay.mjs": { "maxDuration": 10 } },
   "rewrites": [
     { "source": "/subway/arrivals", "destination": "/api/relay?p=/subway/arrivals" },
+    { "source": "/quotes", "destination": "/api/relay?p=/quotes" },
+    { "source": "/calendar", "destination": "/api/relay?p=/calendar" },
     { "source": "/health", "destination": "/api/relay?p=/health" }
   ]
 }

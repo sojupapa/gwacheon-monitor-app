@@ -48,6 +48,17 @@
     if (/SubwaySttnList/.test(u)) return S.train === "none" ? new Response("Forbidden", { status: 403 }) : J(port([{ subwayStationId: "X1", subwayStationName: "정부과천청사", subwayRouteName: "4호선" }]));
     if (/SchdulList/.test(u)) return J(port(times(u.includes("upDownTypeCode=U"))));
     if (u.includes("/subway/arrivals")) return S.train === "stations" ? J({ errorMessage: { code: "INFO-000" }, realtimeArrivalList: [T("상행", "불암산", 0, "인덕원", "4576"), T("상행", "진접", 0, "산본", "4578"), T("하행", "오이도", 0, "경마공원", "4579")] }) : S.train === "live" ? J(live()) : J({ code: "INFO-200", message: "없음" });
+    if (u.includes("/quotes")) {
+      if (S.quoteFail) throw new TypeError("Failed to fetch");
+      const now = Math.floor(Date.now() / 1000), day = Math.floor((now + 32400) / 86400) * 86400 - 32400, range = u.match(/r=(\w+)/)[1], base = { "^KS11": [5153.43, 5238.44], "^KQ11": [731.2, 725.1], "KRW=X": [1462.3, 1466.1], "^GSPC": [7418.97, 7430.93], "^IXIC": [25090.63, 25187.15], "^DJI": [50481.92, 50539.15], "^TNX": [4.121, 4.139], "005930.KS": [181200, 183700], "000660.KS": [1192000, 1178000] };
+      return J({ at: Date.now(), quotes: u.match(/s=([^&]+)/)[1].split(",").map(s => { const b = base[s]; if (!b) return { s, error: true }; const n = 70; return { s, price: b[0], prev: b[1], time: now - 1200, open: day + 32400, close: day + 55800, points: Array.from({ length: n }, (_, i) => [range === "1d" ? day + 32400 + i * 300 : now - (n - i) * 86400, b[1] + (b[0] - b[1]) * i / (n - 1) + Math.sin(i / 5) * b[1] * .002 * (1 - i / n)]) }; }) });
+    }
+    if (u.includes("/calendar")) {
+      const t = ymd(K()), t1 = ymd(K(Date.now() + 864e5)); if (S.calFail) return J({ code: "RELAY-ERROR", message: "캘린더가 HTTP 404를 돌려줬습니다. 비공개 주소를 다시 확인하세요" });
+      return J({ ics: ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:x", "BEGIN:VEVENT", "UID:a", `DTSTART;TZID=Asia/Seoul:${t}T193000`, `DTEND;TZID=Asia/Seoul:${t}T210000`, "SUMMARY:유소년 정기훈련", "LOCATION:과천 빙상장", "RRULE:FREQ=WEEKLY;COUNT=20", "END:VEVENT", "BEGIN:VEVENT", "UID:b", `DTSTART;VALUE=DATE:${t1}`, "SUMMARY:겨울방학 시작", "END:VEVENT", "END:VCALENDAR"].join("\r\n") });
+    }
+    if (u.includes("ntfy.sh")) { if (o?.method === "POST") { (S.sent ||= []).push(o.body); return J({}); } return new Response((S.sent || []).map((m, i) => JSON.stringify({ id: `n${i}`, event: "message", message: m })).join("\n")); }
+    if (u.includes("v2/version.json")) return J({ version: "2.0.0" });
     if (u.includes("version.json")) return J({ version: "1.1.1" });
     if (/swopenapi/.test(u)) throw new TypeError("Failed to fetch");
     return real ? real(u, o) : J({});
