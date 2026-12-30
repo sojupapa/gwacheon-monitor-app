@@ -15,5 +15,5 @@ import { send } from "./js/memo.js";
 const [topic, key] = location.hash.slice(1).split("."), f = document.querySelector("form"), t = f.querySelector("textarea"), b = f.querySelector("button"), msg = document.querySelector("#msg");
 if (!/^gm-[\w-]{20,}$/.test(topic || "") || !/^[\w-]{40,}$/.test(key || "")) { b.disabled = true; msg.textContent = "태블릿 화면의 QR을 다시 찍어 주세요."; }
 f.onsubmit = async e => { e.preventDefault(); if (!t.value.trim()) return; b.disabled = true; msg.textContent = "보내는 중";
-  try { await send({ topic, key }, t.value.trim()); msg.textContent = "보냈습니다."; t.value = ""; } catch { msg.textContent = "보내지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요."; } b.disabled = false; };
+  try { await send({ topic, key }, t.value.trim()); msg.textContent = "보냈습니다."; t.value = ""; } catch (e) { const code = String(e.message).match(/HTTP (\d+)/)?.[1]; msg.textContent = code === "429" ? "전달 서비스가 이 인터넷 회선의 사용량 한도를 넘었다고 합니다. 와이파이와 데이터를 바꿔 다시 보내 보세요." : code ? `전달 서비스 오류로 보내지 못했습니다 (HTTP ${code}). 잠시 뒤 다시 눌러 주세요.` : "보내지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요."; } b.disabled = false; };
 </script></body></html>
